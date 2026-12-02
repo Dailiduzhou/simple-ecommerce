@@ -13,21 +13,22 @@ import (
 // precheck is only advisory: profiles may be cached and concurrent requests may
 // both have observed several administrators. All role changes and deletions
 // acquire this shared transaction lock BEFORE any user/content row locks, then
-// re-read the account and administrator count directly from the database.
-func (r *UserRepo) withAccountMutation(ctx context.Context, id int64, removesAdmin bool, fn func(context.Context) error) error {
+// lock the account before checking role-dependent invariants.
+func (r *UserRepo) withAccountMutation(ctx context.Context, id int64, removesAdmin bool, fn func(context.Context, biz.Role) error) error {
 	mutate := func(ctx context.Context) error {
 		q := r.data.DB(ctx)
 		if err := q.LockUserRoleChanges(ctx); err != nil {
 			return err
 		}
-		current, err := q.GetUserByID(ctx, id)
+		current, err := q.LockUserRoleForUpdate(ctx, id)
 		if stderrors.Is(err, pgx.ErrNoRows) {
 			return userv1.ErrorUserNotFound("user %d not found", id)
 		}
 		if err != nil {
 			return err
 		}
-		if removesAdmin && current.Role == string(biz.RoleAdmin) {
+		role := biz.Role(current)
+		if removesAdmin && role.IsAdmin() {
 			admins, err := q.CountAdmins(ctx)
 			if err != nil {
 				return err
@@ -36,7 +37,7 @@ func (r *UserRepo) withAccountMutation(ctx context.Context, id int64, removesAdm
 				return biz.ErrLastAdmin
 			}
 		}
-		return fn(ctx)
+		return fn(ctx, role)
 	}
 	if inTransaction(ctx) {
 		// Community cleanup owns the transaction; never open a nested one.

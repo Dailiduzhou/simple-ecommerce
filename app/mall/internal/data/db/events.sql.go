@@ -92,7 +92,7 @@ const listEvents = `-- name: ListEvents :many
 SELECT id, name, status, start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at
 FROM events
 WHERE deleted_at IS NULL
-ORDER BY start_at ASC
+ORDER BY start_at, id
 LIMIT $1 OFFSET $2
 `
 
@@ -138,7 +138,7 @@ SELECT id, name, status, start_at, end_at, cover_image, media_assets, descriptio
 FROM events
 WHERE status = $1
   AND deleted_at IS NULL
-ORDER BY start_at ASC
+ORDER BY start_at, id
 LIMIT $2 OFFSET $3
 `
 
@@ -186,7 +186,7 @@ FROM events
 WHERE status = 0
   AND start_at > CURRENT_TIMESTAMP
   AND deleted_at IS NULL
-ORDER BY start_at ASC
+ORDER BY start_at, id
 LIMIT $1 OFFSET $2
 `
 

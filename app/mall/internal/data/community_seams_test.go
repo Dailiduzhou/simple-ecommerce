@@ -8,7 +8,6 @@ import (
 
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/biz"
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/conf"
-	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/data/db"
 	dbmock "github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/data/db/mock"
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/golang/mock/gomock"
@@ -39,7 +38,7 @@ func TestUserRepoDeleteUsesTransactionAndDefersCacheInvalidation(t *testing.T) {
 	q := dbmock.NewMockQuerier(ctrl)
 	gomock.InOrder(
 		q.EXPECT().LockUserRoleChanges(gomock.Any()).Return(nil),
-		q.EXPECT().GetUserByID(gomock.Any(), int64(12)).Return(db.User{ID: 12, Role: "user"}, nil),
+		q.EXPECT().LockUserRoleForUpdate(gomock.Any(), int64(12)).Return("user", nil),
 		q.EXPECT().DeleteUser(gomock.Any(), int64(12)).Return(nil),
 	)
 	state := &txState{}

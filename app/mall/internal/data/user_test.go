@@ -308,7 +308,7 @@ func TestUserRepo_DeleteUser_ClearsCaches(t *testing.T) {
 
 	gomock.InOrder(
 		mockQ.EXPECT().LockUserRoleChanges(gomock.Any()).Return(nil),
-		mockQ.EXPECT().GetUserByID(gomock.Any(), int64(6)).Return(db.User{ID: 6, Role: "user"}, nil),
+		mockQ.EXPECT().LockUserRoleForUpdate(gomock.Any(), int64(6)).Return("user", nil),
 		mockQ.EXPECT().DeleteUser(gomock.Any(), int64(6)).Return(nil),
 	)
 

@@ -212,8 +212,9 @@ func toBizEvents(es []db.Event) []biz.Event {
 }
 
 func eventListPresenceCacheKey(generation int64, status *int32, limit, offset int32) string {
+	// Pages created by older instances used only start_at as their sort key.
 	if status == nil {
-		return redisKey("event", "list", generation, "all", limit, offset)
+		return redisKey("event", "list", "start-id", generation, "all", limit, offset)
 	}
-	return redisKey("event", "list", generation, "status", *status, limit, offset)
+	return redisKey("event", "list", "start-id", generation, "status", *status, limit, offset)
 }

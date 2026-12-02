@@ -43,6 +43,16 @@ func (m *orderTestMQ) EnqueueExpireOrderTx(_ context.Context, args biz.ExpireOrd
 	return &biz.MQJob{ID: 1}, nil
 }
 
+const orderTestMerchantID int64 = 55
+
+func expectOrderAccountLocks(q *mockdb.MockQuerier) {
+	gomock.InOrder(
+		q.EXPECT().GetProductMerchant(gomock.Any(), int64(3)).Return(orderTestMerchantID, nil),
+		q.EXPECT().LockUserForReference(gomock.Any(), int64(42)).Return(int64(42), nil),
+		q.EXPECT().LockUserRoleForShare(gomock.Any(), orderTestMerchantID).Return("merchant", nil),
+	)
+}
+
 func TestOrderRepo_CreateCalculatesDatabasePriceAndSnapshotsAtomically(t *testing.T) {
 	expiresAt := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 	ctrl := gomock.NewController(t)
@@ -50,9 +60,9 @@ func TestOrderRepo_CreateCalculatesDatabasePriceAndSnapshotsAtomically(t *testin
 	redisServer := miniredis.RunT(t)
 	q.EXPECT().LockOrderIdempotency(gomock.Any(), db.LockOrderIdempotencyParams{UserID: 42, IdempotencyKey: "checkout-42"}).Return(nil)
 	q.EXPECT().GetOrderByUserIdempotency(gomock.Any(), gomock.Any()).Return(db.Order{}, pgx.ErrNoRows)
-	q.EXPECT().LockUserForReference(gomock.Any(), int64(42)).Return(int64(42), nil)
+	expectOrderAccountLocks(q)
 	q.EXPECT().GetShippingAddressForSnapshot(gomock.Any(), db.GetShippingAddressForSnapshotParams{ID: 9, UserID: 42}).Return(orderTestAddress(t), nil)
-	product := db.Product{ID: 3, Discount: decimal.NewFromInt(1), CategoryID: 7, Name: "server product", PriceMinor: 5000, Stock: 10, Status: 1, CoverImage: []byte(`[{"OssURL":"cover"}]`)}
+	product := db.Product{ID: 3, MerchantID: orderTestMerchantID, Discount: decimal.NewFromInt(1), CategoryID: 7, Name: "server product", PriceMinor: 5000, Stock: 10, Status: 1, CoverImage: []byte(`[{"OssURL":"cover"}]`)}
 	q.EXPECT().GetProductForOrder(gomock.Any(), int64(3)).Return(product, nil)
 	q.EXPECT().CreateOrder(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, args db.CreateOrderParams) (db.Order, error) {
 		require.Equal(t, int64(10000), args.TotalAmountMinor)
@@ -141,9 +151,9 @@ func TestOrderRepo_CreateMapsConcurrentConstraintErrors(t *testing.T) {
 		redisServer := miniredis.RunT(t)
 		q.EXPECT().LockOrderIdempotency(gomock.Any(), db.LockOrderIdempotencyParams{UserID: 42, IdempotencyKey: "checkout-42"}).Return(nil)
 		q.EXPECT().GetOrderByUserIdempotency(gomock.Any(), gomock.Any()).Return(db.Order{}, pgx.ErrNoRows)
-		q.EXPECT().LockUserForReference(gomock.Any(), int64(42)).Return(int64(42), nil)
+		expectOrderAccountLocks(q)
 		q.EXPECT().GetShippingAddressForSnapshot(gomock.Any(), gomock.Any()).Return(orderTestAddress(t), nil)
-		q.EXPECT().GetProductForOrder(gomock.Any(), int64(3)).Return(db.Product{ID: 3, Discount: decimal.NewFromInt(1), PriceMinor: 5000, Stock: 10, Status: 1}, nil)
+		q.EXPECT().GetProductForOrder(gomock.Any(), int64(3)).Return(db.Product{ID: 3, MerchantID: orderTestMerchantID, Discount: decimal.NewFromInt(1), PriceMinor: 5000, Stock: 10, Status: 1}, nil)
 		q.EXPECT().CreateOrder(gomock.Any(), gomock.Any()).Return(db.Order{}, &pgconn.PgError{
 			Code: "23505", ConstraintName: "idx_orders_user_idempotency",
 		})
@@ -170,9 +180,9 @@ func TestOrderRepo_CreateMapsConcurrentConstraintErrors(t *testing.T) {
 		redisServer := miniredis.RunT(t)
 		q.EXPECT().LockOrderIdempotency(gomock.Any(), db.LockOrderIdempotencyParams{UserID: 42, IdempotencyKey: "checkout-42"}).Return(nil)
 		q.EXPECT().GetOrderByUserIdempotency(gomock.Any(), gomock.Any()).Return(db.Order{}, pgx.ErrNoRows)
-		q.EXPECT().LockUserForReference(gomock.Any(), int64(42)).Return(int64(42), nil)
+		expectOrderAccountLocks(q)
 		q.EXPECT().GetShippingAddressForSnapshot(gomock.Any(), gomock.Any()).Return(orderTestAddress(t), nil)
-		q.EXPECT().GetProductForOrder(gomock.Any(), int64(3)).Return(db.Product{ID: 3, Discount: decimal.NewFromInt(1), PriceMinor: 5000, Stock: 10, Status: 1}, nil)
+		q.EXPECT().GetProductForOrder(gomock.Any(), int64(3)).Return(db.Product{ID: 3, MerchantID: orderTestMerchantID, Discount: decimal.NewFromInt(1), PriceMinor: 5000, Stock: 10, Status: 1}, nil)
 		q.EXPECT().CreateOrder(gomock.Any(), gomock.Any()).Return(db.Order{}, &pgconn.PgError{
 			Code: "23505", ConstraintName: "idx_orders_out_trade_no",
 		})
@@ -194,7 +204,7 @@ func TestOrderRepo_CreateMapsConcurrentConstraintErrors(t *testing.T) {
 		redisServer := miniredis.RunT(t)
 		q.EXPECT().LockOrderIdempotency(gomock.Any(), db.LockOrderIdempotencyParams{UserID: 42, IdempotencyKey: "checkout-42"}).Return(nil)
 		q.EXPECT().GetOrderByUserIdempotency(gomock.Any(), gomock.Any()).Return(db.Order{}, pgx.ErrNoRows)
-		q.EXPECT().LockUserForReference(gomock.Any(), int64(42)).Return(int64(42), nil)
+		expectOrderAccountLocks(q)
 		q.EXPECT().GetShippingAddressForSnapshot(gomock.Any(), gomock.Any()).Return(db.ShippingAddress{}, pgx.ErrNoRows)
 		d := newTestData(t, q, redisServer)
 		repo := NewOrderRepoWithJobs(d, testTxManager{q: q}, &orderTestMQ{}, orderTestAuth(), log.DefaultLogger)
@@ -215,9 +225,9 @@ func TestOrderRepo_CreateRejectsInvalidAmountAndPropagatesAtomicFailures(t *test
 		redisServer := miniredis.RunT(t)
 		q.EXPECT().LockOrderIdempotency(gomock.Any(), db.LockOrderIdempotencyParams{UserID: 42, IdempotencyKey: "checkout-42"}).Return(nil)
 		q.EXPECT().GetOrderByUserIdempotency(gomock.Any(), gomock.Any()).Return(db.Order{}, pgx.ErrNoRows)
-		q.EXPECT().LockUserForReference(gomock.Any(), int64(42)).Return(int64(42), nil)
+		expectOrderAccountLocks(q)
 		q.EXPECT().GetShippingAddressForSnapshot(gomock.Any(), gomock.Any()).Return(orderTestAddress(t), nil)
-		q.EXPECT().GetProductForOrder(gomock.Any(), int64(3)).Return(db.Product{ID: 3, Discount: decimal.NewFromInt(1), PriceMinor: 0, Stock: 10, Status: 1}, nil)
+		q.EXPECT().GetProductForOrder(gomock.Any(), int64(3)).Return(db.Product{ID: 3, MerchantID: orderTestMerchantID, Discount: decimal.NewFromInt(1), PriceMinor: 0, Stock: 10, Status: 1}, nil)
 		d := newTestData(t, q, redisServer)
 		repo := NewOrderRepoWithJobs(d, testTxManager{q: q}, &orderTestMQ{}, orderTestAuth(), log.DefaultLogger)
 
@@ -235,9 +245,9 @@ func TestOrderRepo_CreateRejectsInvalidAmountAndPropagatesAtomicFailures(t *test
 		redisServer := miniredis.RunT(t)
 		q.EXPECT().LockOrderIdempotency(gomock.Any(), db.LockOrderIdempotencyParams{UserID: 42, IdempotencyKey: "checkout-42"}).Return(nil)
 		q.EXPECT().GetOrderByUserIdempotency(gomock.Any(), gomock.Any()).Return(db.Order{}, pgx.ErrNoRows)
-		q.EXPECT().LockUserForReference(gomock.Any(), int64(42)).Return(int64(42), nil)
+		expectOrderAccountLocks(q)
 		q.EXPECT().GetShippingAddressForSnapshot(gomock.Any(), gomock.Any()).Return(orderTestAddress(t), nil)
-		q.EXPECT().GetProductForOrder(gomock.Any(), int64(3)).Return(db.Product{ID: 3, Discount: decimal.NewFromInt(1), PriceMinor: 5000, Stock: 10, Status: 1}, nil)
+		q.EXPECT().GetProductForOrder(gomock.Any(), int64(3)).Return(db.Product{ID: 3, MerchantID: orderTestMerchantID, Discount: decimal.NewFromInt(1), PriceMinor: 5000, Stock: 10, Status: 1}, nil)
 		q.EXPECT().CreateOrder(gomock.Any(), gomock.Any()).Return(db.Order{ID: 1}, nil)
 		q.EXPECT().DecrProductStock(gomock.Any(), gomock.Any()).Return(int32(0), pgx.ErrNoRows)
 		d := newTestData(t, q, redisServer)
@@ -257,9 +267,9 @@ func TestOrderRepo_CreateRejectsInvalidAmountAndPropagatesAtomicFailures(t *test
 		redisServer := miniredis.RunT(t)
 		q.EXPECT().LockOrderIdempotency(gomock.Any(), db.LockOrderIdempotencyParams{UserID: 42, IdempotencyKey: "checkout-42"}).Return(nil)
 		q.EXPECT().GetOrderByUserIdempotency(gomock.Any(), gomock.Any()).Return(db.Order{}, pgx.ErrNoRows)
-		q.EXPECT().LockUserForReference(gomock.Any(), int64(42)).Return(int64(42), nil)
+		expectOrderAccountLocks(q)
 		q.EXPECT().GetShippingAddressForSnapshot(gomock.Any(), gomock.Any()).Return(orderTestAddress(t), nil)
-		q.EXPECT().GetProductForOrder(gomock.Any(), int64(3)).Return(db.Product{ID: 3, Discount: decimal.NewFromInt(1), CategoryID: 7, PriceMinor: 5000, Stock: 10, Status: 1}, nil)
+		q.EXPECT().GetProductForOrder(gomock.Any(), int64(3)).Return(db.Product{ID: 3, MerchantID: orderTestMerchantID, Discount: decimal.NewFromInt(1), CategoryID: 7, PriceMinor: 5000, Stock: 10, Status: 1}, nil)
 		q.EXPECT().CreateOrder(gomock.Any(), gomock.Any()).Return(db.Order{ID: 1, UserID: 42}, nil)
 		q.EXPECT().DecrProductStock(gomock.Any(), gomock.Any()).Return(int32(9), nil)
 		q.EXPECT().CreateOrderItem(gomock.Any(), gomock.Any()).Return(db.OrderItem{}, nil)
@@ -392,10 +402,10 @@ func TestOrderRepo_CreateChargesDiscountedPriceAndSnapshotsEffectiveUnitPrice(t 
 		redisServer := miniredis.RunT(t)
 		q.EXPECT().LockOrderIdempotency(gomock.Any(), db.LockOrderIdempotencyParams{UserID: 42, IdempotencyKey: "checkout-42"}).Return(nil)
 		q.EXPECT().GetOrderByUserIdempotency(gomock.Any(), gomock.Any()).Return(db.Order{}, pgx.ErrNoRows)
-		q.EXPECT().LockUserForReference(gomock.Any(), int64(42)).Return(int64(42), nil)
+		expectOrderAccountLocks(q)
 		q.EXPECT().GetShippingAddressForSnapshot(gomock.Any(), gomock.Any()).Return(orderTestAddress(t), nil)
 		// 12.34 CNY at 85% must charge 10.49 per unit, not the list price.
-		product := db.Product{ID: 3, CategoryID: 7, Name: "sale item", PriceMinor: 1234, Discount: decimal.RequireFromString("0.85"), Stock: 10, Status: 1}
+		product := db.Product{ID: 3, MerchantID: orderTestMerchantID, CategoryID: 7, Name: "sale item", PriceMinor: 1234, Discount: decimal.RequireFromString("0.85"), Stock: 10, Status: 1}
 		q.EXPECT().GetProductForOrder(gomock.Any(), int64(3)).Return(product, nil)
 		q.EXPECT().CreateOrder(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, args db.CreateOrderParams) (db.Order, error) {
 			require.Equal(t, int64(2098), args.TotalAmountMinor)
@@ -424,11 +434,11 @@ func TestOrderRepo_CreateChargesDiscountedPriceAndSnapshotsEffectiveUnitPrice(t 
 		redisServer := miniredis.RunT(t)
 		q.EXPECT().LockOrderIdempotency(gomock.Any(), db.LockOrderIdempotencyParams{UserID: 42, IdempotencyKey: "checkout-42"}).Return(nil)
 		q.EXPECT().GetOrderByUserIdempotency(gomock.Any(), gomock.Any()).Return(db.Order{}, pgx.ErrNoRows)
-		q.EXPECT().LockUserForReference(gomock.Any(), int64(42)).Return(int64(42), nil)
+		expectOrderAccountLocks(q)
 		q.EXPECT().GetShippingAddressForSnapshot(gomock.Any(), gomock.Any()).Return(orderTestAddress(t), nil)
 		// The schema forbids this row, but pricing still fails closed if one
 		// ever appears: no order may be created from a mispriced product.
-		q.EXPECT().GetProductForOrder(gomock.Any(), int64(3)).Return(db.Product{ID: 3, PriceMinor: 1234, Discount: decimal.RequireFromString("1.20"), Stock: 10, Status: 1}, nil)
+		q.EXPECT().GetProductForOrder(gomock.Any(), int64(3)).Return(db.Product{ID: 3, MerchantID: orderTestMerchantID, PriceMinor: 1234, Discount: decimal.RequireFromString("1.20"), Stock: 10, Status: 1}, nil)
 		d := newTestData(t, q, redisServer)
 		repo := NewOrderRepoWithJobs(d, testTxManager{q: q}, &orderTestMQ{}, orderTestAuth(), log.DefaultLogger)
 		_, err := repo.CreateOrder(context.Background(), biz.CreateOrderArgs{
@@ -449,10 +459,10 @@ func TestOrderRepo_CreateSortsItemsBeforeLockingProducts(t *testing.T) {
 	redisServer := miniredis.RunT(t)
 	q.EXPECT().LockOrderIdempotency(gomock.Any(), gomock.Any()).Return(nil)
 	q.EXPECT().GetOrderByUserIdempotency(gomock.Any(), gomock.Any()).Return(db.Order{}, pgx.ErrNoRows)
-	q.EXPECT().LockUserForReference(gomock.Any(), int64(42)).Return(int64(42), nil)
+	expectOrderAccountLocks(q)
 	q.EXPECT().GetShippingAddressForSnapshot(gomock.Any(), gomock.Any()).Return(orderTestAddress(t), nil)
 	for _, id := range []int64{3, 5, 9} {
-		q.EXPECT().GetProductForOrder(gomock.Any(), id).Return(db.Product{ID: id, Discount: decimal.NewFromInt(1), PriceMinor: 100, Stock: 10, Status: 1}, nil)
+		q.EXPECT().GetProductForOrder(gomock.Any(), id).Return(db.Product{ID: id, MerchantID: orderTestMerchantID, Discount: decimal.NewFromInt(1), PriceMinor: 100, Stock: 10, Status: 1}, nil)
 	}
 	q.EXPECT().CreateOrder(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, args db.CreateOrderParams) (db.Order, error) {
 		return db.Order{ID: 1, UserID: args.UserID, AddressID: args.AddressID, Currency: args.Currency, OutTradeNo: args.OutTradeNo}, nil

@@ -56,16 +56,10 @@ func (r *ProductRepo) CreateProduct(ctx context.Context, merchantID, categoryID 
 	var p db.Product
 	err = r.tx.InTx(ctx, func(ctx context.Context) error {
 		q := r.data.DB(ctx)
-		role, err := q.LockUserRoleForShare(ctx, merchantID)
-		if stderrors.Is(err, pgx.ErrNoRows) {
-			return errors.NotFound("PRODUCT_MERCHANT_NOT_FOUND", "collecting merchant account not found")
-		}
-		if err != nil {
+		if err := lockCollectingMerchant(ctx, q, merchantID); err != nil {
 			return err
 		}
-		if !biz.Role(role).IsMerchant() {
-			return errors.BadRequest("PRODUCT_MERCHANT_ROLE_INVALID", "the collecting account must have the merchant role")
-		}
+		var err error
 		p, err = q.CreateProduct(ctx, db.CreateProductParams{
 			MerchantID:  merchantID,
 			CategoryID:  categoryID,
@@ -214,25 +208,50 @@ func (r *ProductRepo) UpdateProductStatus(ctx context.Context, ID int64, status 
 	if err := biz.ValidateProductStatus(status); err != nil {
 		return err
 	}
-	q := querierFromContext(ctx, r.data.q)
-	existing, err := q.GetProduct(ctx, ID)
-	if err != nil {
-		if stderrors.Is(err, pgx.ErrNoRows) {
-			return biz.ErrProductNotFound
+	var updated db.Product
+	mutate := func(ctx context.Context) error {
+		q := r.data.DB(ctx)
+		merchantID, err := q.GetProductMerchant(ctx, ID)
+		if err != nil {
+			return err
 		}
+		if biz.ProductStatus(status) == biz.ProductOnShelf {
+			if err := lockCollectingMerchant(ctx, q, merchantID); err != nil {
+				return err
+			}
+		}
+		updated, err = q.UpdateProductStatus(ctx, db.UpdateProductStatusParams{
+			ID: ID, Status: int16(status), MerchantID: merchantID,
+		})
 		return err
 	}
-	_, err = q.UpdateProductStatus(ctx, db.UpdateProductStatusParams{
-		ID:     ID,
-		Status: int16(status),
-	})
+	var err error
+	if inTransaction(ctx) {
+		err = mutate(ctx)
+	} else {
+		err = r.tx.InTx(ctx, mutate)
+	}
+	if stderrors.Is(err, pgx.ErrNoRows) {
+		return biz.ErrProductNotFound
+	}
 	if err != nil {
-		if stderrors.Is(err, pgx.ErrNoRows) {
-			return biz.ErrProductNotFound
-		}
 		return err
 	}
-	r.invalidateProduct(ctx, ID, existing.MerchantID, existing.CategoryID)
+	r.invalidateProduct(ctx, ID, updated.MerchantID, updated.CategoryID)
+	return nil
+}
+
+func lockCollectingMerchant(ctx context.Context, q db.Querier, merchantID int64) error {
+	role, err := q.LockUserRoleForShare(ctx, merchantID)
+	if stderrors.Is(err, pgx.ErrNoRows) {
+		return errors.NotFound("PRODUCT_MERCHANT_NOT_FOUND", "collecting merchant account not found")
+	}
+	if err != nil {
+		return err
+	}
+	if !biz.Role(role).IsMerchant() {
+		return errors.BadRequest("PRODUCT_MERCHANT_ROLE_INVALID", "the collecting account must have the merchant role")
+	}
 	return nil
 }
 

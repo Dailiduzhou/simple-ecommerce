@@ -22,6 +22,11 @@ FROM products
 WHERE id = $1
   AND deleted_at IS NULL;
 
+-- name: GetProductMerchant :one
+-- Discover the owner before taking product row locks. Checkout rechecks this
+-- against the locked product rows before it creates an order.
+SELECT merchant_id FROM products WHERE id = $1 AND deleted_at IS NULL;
+
 -- name: GetProductForOrder :one
 SELECT *
 FROM products
@@ -66,7 +71,7 @@ RETURNING *;
 UPDATE products
 SET status = $2,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = $1
+WHERE id = $1 AND merchant_id = $3
   AND deleted_at IS NULL
 RETURNING *;
 

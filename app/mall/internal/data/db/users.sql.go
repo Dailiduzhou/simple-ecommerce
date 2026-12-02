@@ -161,12 +161,39 @@ const lockUserRoleForShare = `-- name: LockUserRoleForShare :one
 SELECT role FROM users WHERE id = $1 FOR SHARE
 `
 
-// The role must stay valid until the dependent product has been inserted.
+// Keep the merchant role valid until the catalog/checkout transaction commits.
 func (q *Queries) LockUserRoleForShare(ctx context.Context, id int64) (string, error) {
 	row := q.db.QueryRow(ctx, lockUserRoleForShare, id)
 	var role string
 	err := row.Scan(&role)
 	return role, err
+}
+
+const lockUserRoleForUpdate = `-- name: LockUserRoleForUpdate :one
+SELECT role FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// Serialize role changes with transactions that depend on the merchant role.
+func (q *Queries) LockUserRoleForUpdate(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRow(ctx, lockUserRoleForUpdate, id)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
+const merchantHasActiveSales = `-- name: MerchantHasActiveSales :one
+SELECT EXISTS (
+  SELECT 1 FROM products p WHERE p.merchant_id = $1 AND p.status = 1 AND p.deleted_at IS NULL
+  UNION ALL
+  SELECT 1 FROM orders o WHERE o.merchant_id = $1 AND NOT o.is_completed
+) AS has_active_sales
+`
+
+func (q *Queries) MerchantHasActiveSales(ctx context.Context, merchantID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, merchantHasActiveSales, merchantID)
+	var has_active_sales bool
+	err := row.Scan(&has_active_sales)
+	return has_active_sales, err
 }
 
 const updateUser = `-- name: UpdateUser :one

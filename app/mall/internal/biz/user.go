@@ -336,8 +336,9 @@ func (uc *userUsecase) DeleteUser(ctx context.Context, actor Actor, id int64) er
 }
 
 var (
-	ErrRoleChangeSelf = userv1.ErrorRoleChangeSelf("cannot change your own role")
-	ErrLastAdmin      = userv1.ErrorLastAdminRequired("at least one administrator must remain")
+	ErrRoleChangeSelf         = userv1.ErrorRoleChangeSelf("cannot change your own role")
+	ErrLastAdmin              = userv1.ErrorLastAdminRequired("at least one administrator must remain")
+	ErrMerchantHasActiveSales = errors.Conflict("MERCHANT_HAS_ACTIVE_SALES", "take products off sale and settle open orders before removing the merchant role")
 )
 
 // UpdateUserRole is the only way to grant merchant/administrator rights. It

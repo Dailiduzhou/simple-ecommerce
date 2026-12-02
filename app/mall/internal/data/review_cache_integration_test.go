@@ -41,6 +41,98 @@ func TestCachelessWorkerLeavesInvalidationsForCachedPeersIntegration(t *testing.
 	require.Equal(t, original.Stock-1, fresh.Stock)
 }
 
+func TestCachelessWorkerPrunesOnlyExpiredInvalidationsInBatchesIntegration(t *testing.T) {
+	f := newCorrectnessFixture(t)
+	_, err := f.pool.Exec(f.ctx, `DELETE FROM cache_invalidations`)
+	require.NoError(t, err)
+	_, err = f.pool.Exec(f.ctx, `INSERT INTO cache_invalidations (generation_keys, created_at)
+		SELECT ARRAY['product:list:gen'], statement_timestamp() - make_interval(hours => age)
+		FROM unnest(ARRAY[48, 47, 46, 23]) AS age`)
+	require.NoError(t, err)
+	var oldest int64
+	tx, err := f.pool.Begin(f.ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(f.ctx) }()
+	require.NoError(t, tx.QueryRow(f.ctx, `SELECT id FROM cache_invalidations ORDER BY created_at LIMIT 1 FOR UPDATE`).Scan(&oldest))
+	staleIDs := func() []int64 {
+		t.Helper()
+		var ids []int64
+		require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT COALESCE(array_agg(id ORDER BY created_at), '{}') FROM cache_invalidations WHERE created_at < statement_timestamp() - INTERVAL '24 hours'`).Scan(&ids))
+		return ids
+	}
+	initial := staleIDs()
+	require.Len(t, initial, 3)
+	databaseOnly := *f.data
+	databaseOnly.rdb = nil
+	recovery := NewCacheInvalidationRepo(&databaseOnly, f.tx, log.DefaultLogger)
+	count, err := recovery.FlushCacheInvalidations(f.ctx, 1)
+	require.NoError(t, err)
+	require.Zero(t, count, "pruning is not Redis recovery")
+	require.Equal(t, []int64{oldest, initial[2]}, staleIDs(), "skip the locked row and remove just one expired row")
+	require.NoError(t, tx.Rollback(f.ctx))
+	_, err = recovery.FlushCacheInvalidations(f.ctx, 2)
+	require.NoError(t, err)
+	require.Empty(t, staleIDs())
+	var remaining int
+	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT count(*) FROM cache_invalidations`).Scan(&remaining))
+	require.Equal(t, 1, remaining, "a cached peer still gets the recent record")
+}
+
+func TestShippingAddressOutboxRecoversDefaultSwitchAndDeleteIntegration(t *testing.T) {
+	f := newCorrectnessFixture(t)
+	addresses := NewShippingAddressRepo(f.data, f.tx, log.DefaultLogger)
+	require.NoError(t, addresses.SetDefaultShippingAddress(f.ctx, f.addressID, f.userID))
+	second, err := addresses.CreateShippingAddress(f.ctx, f.userID, "second receiver", "phone-hash", shippingCipher(t, "13800138000"), "p", "c", "d", "second detail", "", false)
+	require.NoError(t, err)
+	_, err = f.pool.Exec(f.ctx, `DELETE FROM cache_invalidations`)
+	require.NoError(t, err)
+
+	readDefault := func(id int64) bool {
+		t.Helper()
+		address, err := addresses.GetShippingAddress(f.ctx, id, f.userID)
+		require.NoError(t, err)
+		return address.IsDefault
+	}
+	list := func() []biz.ShippingAddress {
+		t.Helper()
+		rows, err := addresses.ListShippingAddressesByUser(f.ctx, f.userID, 20, 0)
+		require.NoError(t, err)
+		return rows
+	}
+	require.True(t, readDefault(f.addressID))
+	require.False(t, readDefault(second.ID))
+	require.Len(t, list(), 2)
+	failedRedis := redis.NewClient(&redis.Options{Addr: f.rdb.Options().Addr, DB: 15})
+	require.NoError(t, failedRedis.Close())
+	failedData := *f.data
+	failedData.rdb = failedRedis
+	failedAddresses := NewShippingAddressRepo(&failedData, f.tx, log.DefaultLogger)
+	recovery := NewCacheInvalidationRepo(f.data, f.tx, log.DefaultLogger)
+
+	require.NoError(t, failedAddresses.SetDefaultShippingAddress(f.ctx, second.ID, f.userID))
+	require.True(t, readDefault(f.addressID), "failed fast path leaves the old cache entry")
+	require.False(t, readDefault(second.ID))
+	count, err := recovery.FlushCacheInvalidations(f.ctx, 1000)
+	require.NoError(t, err)
+	require.Equal(t, 2, count, "both changed address rows have durable invalidations")
+	require.False(t, readDefault(f.addressID))
+	require.True(t, readDefault(second.ID))
+	rows := list()
+	require.Len(t, rows, 2)
+	require.Equal(t, second.ID, rows[0].ID, "the recovered list shows the new default first")
+
+	require.NoError(t, failedAddresses.DeleteShippingAddress(f.ctx, second.ID, f.userID))
+	require.True(t, readDefault(second.ID), "the cached copy still exists before recovery")
+	count, err = recovery.FlushCacheInvalidations(f.ctx, 1000)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	_, err = addresses.GetShippingAddress(f.ctx, second.ID, f.userID)
+	require.ErrorIs(t, err, biz.ErrShippingAddressNotFound)
+	rows = list()
+	require.Len(t, rows, 1)
+	require.Equal(t, f.addressID, rows[0].ID)
+}
+
 func TestReviewCacheInvalidationRecoveryIntegration(t *testing.T) {
 	f := newCorrectnessFixture(t)
 	orderID, paymentID := fulfillmentOrder(t, f)

@@ -15,7 +15,7 @@ const clearDefaultShippingAddress = `-- name: ClearDefaultShippingAddress :exec
 UPDATE shipping_addresses
 SET is_default = FALSE,
     updated_at = CURRENT_TIMESTAMP
-WHERE user_id = $1
+WHERE user_id = $1 AND is_default = TRUE
 `
 
 func (q *Queries) ClearDefaultShippingAddress(ctx context.Context, userID int64) error {

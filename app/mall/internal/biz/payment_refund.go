@@ -68,10 +68,18 @@ func (uc *paymentUsecase) executeRefund(ctx context.Context, method PaymentMetho
 		result.Success = true
 		return result, nil
 	}
+	var expectedAccount string
+	if method.Provider == "alipay" {
+		signed, ok := IssuedLocalPayment(payment)
+		if !ok {
+			return nil, errors.ServiceUnavailable("PAYMENT_REFUND_ACCOUNT_UNKNOWN", "cannot verify the Alipay account that issued the payment")
+		}
+		expectedAccount = signed.ProviderAccount
+	}
 	result, err := uc.gateway.Refund(ctx, PaymentRefundRequest{
 		Method: method, OutTradeNo: payment.OutTradeNo, TransactionID: payment.ThirdPartyTxID,
 		OutRefundNo: refund.OutRefundNo, Amount: refund.RefundAmount, Currency: refund.Currency,
-		Reason: refund.Reason,
+		Reason: refund.Reason, ExpectedProviderAccount: expectedAccount,
 	})
 	if err != nil {
 		return result, err

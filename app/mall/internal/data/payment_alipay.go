@@ -235,8 +235,13 @@ func (a *AlipayPaymentAdapter) Close(ctx context.Context, req biz.PaymentCloseRe
 }
 
 func (a *AlipayPaymentAdapter) Refund(ctx context.Context, req biz.PaymentRefundRequest) (*biz.PaymentRefundResult, error) {
-	if a.tradeRequester == nil {
+	if a.client == nil || a.tradeRequester == nil {
 		return nil, paymentProviderNotConfigured("alipay")
+	}
+	if req.ExpectedProviderAccount == "" || req.ExpectedProviderAccount != a.providerAccount() {
+		// Do not ask another account about this trade: "not exist" would look
+		// like a definitive rejection of a refund the original account accepted.
+		return nil, errors.ServiceUnavailable("PAYMENT_REFUND_ACCOUNT_MISMATCH", "configured Alipay account or environment does not match the original payment")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

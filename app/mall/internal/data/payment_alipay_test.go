@@ -90,15 +90,20 @@ func TestAlipayClosePropagatesGopayError(t *testing.T) {
 	require.Nil(t, result)
 }
 
+func newAlipayRefundTestAdapter(requester *fakeAlipayTradeRequester) *AlipayPaymentAdapter {
+	return newAlipayPaymentAdapterForTest(&alipayv3.ClientV3{AppId: "original-sandbox-app"}, requester, log.DefaultLogger)
+}
+
 func TestAlipayRefundUsesGopayTradeRefundAndExactAmount(t *testing.T) {
 	requester := &fakeAlipayTradeRequester{refundRsp: &alipayv3.TradeRefundRsp{
 		StatusCode: http.StatusOK, TradeNo: "trade_1", OutTradeNo: "payment_1",
 		FundChange: "Y", RefundFee: "100.00",
 	}}
-	adapter := newAlipayPaymentAdapterForTest(nil, requester, log.DefaultLogger)
+	adapter := newAlipayRefundTestAdapter(requester)
 	result, err := adapter.Refund(context.Background(), biz.PaymentRefundRequest{
-		Method:     biz.PaymentMethod{Provider: "alipay", Product: "wap"},
-		OutTradeNo: "payment_1", TransactionID: "trade_1", OutRefundNo: "refund_1",
+		ExpectedProviderAccount: adapter.providerAccount(),
+		Method:                  biz.PaymentMethod{Provider: "alipay", Product: "wap"},
+		OutTradeNo:              "payment_1", TransactionID: "trade_1", OutRefundNo: "refund_1",
 		Amount: 10000, Currency: "CNY",
 	})
 	require.NoError(t, err)
@@ -114,9 +119,10 @@ func TestAlipayRefundRejectsResponseMismatch(t *testing.T) {
 	requester := &fakeAlipayTradeRequester{refundRsp: &alipayv3.TradeRefundRsp{
 		StatusCode: http.StatusOK, OutTradeNo: "different", RefundFee: "99.99",
 	}}
-	adapter := newAlipayPaymentAdapterForTest(nil, requester, log.DefaultLogger)
+	adapter := newAlipayRefundTestAdapter(requester)
 	result, err := adapter.Refund(context.Background(), biz.PaymentRefundRequest{
-		OutTradeNo: "payment_1", OutRefundNo: "refund_1", Amount: 10000, Currency: "CNY",
+		ExpectedProviderAccount: adapter.providerAccount(),
+		OutTradeNo:              "payment_1", OutRefundNo: "refund_1", Amount: 10000, Currency: "CNY",
 	})
 	require.ErrorContains(t, err, "out_trade_no mismatch")
 	require.False(t, result.Success)
@@ -127,9 +133,10 @@ func TestAlipayRefundReturnsProviderCode(t *testing.T) {
 		StatusCode:  http.StatusBadRequest,
 		ErrResponse: alipayv3.ErrResponse{Code: "ACQ.TRADE_NOT_EXIST", Message: "trade not found"},
 	}}
-	adapter := newAlipayPaymentAdapterForTest(nil, requester, log.DefaultLogger)
+	adapter := newAlipayRefundTestAdapter(requester)
 	result, err := adapter.Refund(context.Background(), biz.PaymentRefundRequest{
-		OutTradeNo: "payment_1", OutRefundNo: "refund_1", Amount: 10000, Currency: "CNY",
+		ExpectedProviderAccount: adapter.providerAccount(),
+		OutTradeNo:              "payment_1", OutRefundNo: "refund_1", Amount: 10000, Currency: "CNY",
 	})
 	require.Error(t, err)
 	require.Equal(t, "ACQ.TRADE_NOT_EXIST", result.RawCode)
@@ -141,9 +148,10 @@ func TestAlipayRefundSystemErrorIsNotDefinitive(t *testing.T) {
 		StatusCode:  http.StatusServiceUnavailable,
 		ErrResponse: alipayv3.ErrResponse{Code: "2000", Message: "system busy"},
 	}}
-	adapter := newAlipayPaymentAdapterForTest(nil, requester, log.DefaultLogger)
+	adapter := newAlipayRefundTestAdapter(requester)
 	result, err := adapter.Refund(context.Background(), biz.PaymentRefundRequest{
-		OutTradeNo: "payment_1", OutRefundNo: "refund_1", Amount: 10000, Currency: "CNY",
+		ExpectedProviderAccount: adapter.providerAccount(),
+		OutTradeNo:              "payment_1", OutRefundNo: "refund_1", Amount: 10000, Currency: "CNY",
 	})
 	require.Error(t, err)
 	require.Equal(t, "2000", result.RawCode)
@@ -155,9 +163,10 @@ func TestAlipayRefundKeepsUncertainGopayErrorRetryable(t *testing.T) {
 		refundRsp: &alipayv3.TradeRefundRsp{StatusCode: http.StatusOK, OutTradeNo: "payment_1"},
 		refundErr: stderrors.New("verify response signature"),
 	}
-	adapter := newAlipayPaymentAdapterForTest(nil, requester, log.DefaultLogger)
+	adapter := newAlipayRefundTestAdapter(requester)
 	result, err := adapter.Refund(context.Background(), biz.PaymentRefundRequest{
-		OutTradeNo: "payment_1", OutRefundNo: "refund_1", Amount: 10000, Currency: "CNY",
+		ExpectedProviderAccount: adapter.providerAccount(),
+		OutTradeNo:              "payment_1", OutRefundNo: "refund_1", Amount: 10000, Currency: "CNY",
 	})
 	require.Error(t, err)
 	require.NotNil(t, result)
@@ -166,10 +175,11 @@ func TestAlipayRefundKeepsUncertainGopayErrorRetryable(t *testing.T) {
 
 func TestAlipayRefundTimeoutIsBounded(t *testing.T) {
 	requester := &fakeAlipayTradeRequester{refundErr: context.DeadlineExceeded}
-	adapter := newAlipayPaymentAdapterForTest(nil, requester, log.DefaultLogger)
+	adapter := newAlipayRefundTestAdapter(requester)
 	started := time.Now()
 	_, _ = adapter.Refund(context.Background(), biz.PaymentRefundRequest{
-		OutTradeNo: "payment_1", OutRefundNo: "refund_1", Amount: 10000,
+		ExpectedProviderAccount: adapter.providerAccount(),
+		OutTradeNo:              "payment_1", OutRefundNo: "refund_1", Amount: 10000,
 	})
 	require.True(t, requester.hadDeadline)
 	require.Less(t, time.Since(started), time.Second)
