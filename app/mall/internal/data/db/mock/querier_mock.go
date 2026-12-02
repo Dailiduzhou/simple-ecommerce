@@ -1197,6 +1197,21 @@ func (mr *MockQuerierMockRecorder) GetProductForOrder(ctx, id interface{}) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProductForOrder", reflect.TypeOf((*MockQuerier)(nil).GetProductForOrder), ctx, id)
 }
 
+// GetProductMerchant mocks base method.
+func (m *MockQuerier) GetProductMerchant(ctx context.Context, id int64) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetProductMerchant", ctx, id)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetProductMerchant indicates an expected call of GetProductMerchant.
+func (mr *MockQuerierMockRecorder) GetProductMerchant(ctx, id interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProductMerchant", reflect.TypeOf((*MockQuerier)(nil).GetProductMerchant), ctx, id)
+}
+
 // GetReconciliationAction mocks base method.
 func (m *MockQuerier) GetReconciliationAction(ctx context.Context, arg db.GetReconciliationActionParams) (db.PaymentReconciliationAction, error) {
 	m.ctrl.T.Helper()
@@ -1987,6 +2002,21 @@ func (mr *MockQuerierMockRecorder) LockUserRoleForShare(ctx, id interface{}) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockUserRoleForShare", reflect.TypeOf((*MockQuerier)(nil).LockUserRoleForShare), ctx, id)
 }
 
+// LockUserRoleForUpdate mocks base method.
+func (m *MockQuerier) LockUserRoleForUpdate(ctx context.Context, id int64) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LockUserRoleForUpdate", ctx, id)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// LockUserRoleForUpdate indicates an expected call of LockUserRoleForUpdate.
+func (mr *MockQuerierMockRecorder) LockUserRoleForUpdate(ctx, id interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockUserRoleForUpdate", reflect.TypeOf((*MockQuerier)(nil).LockUserRoleForUpdate), ctx, id)
+}
+
 // MarkMediaDeleted mocks base method.
 func (m *MockQuerier) MarkMediaDeleted(ctx context.Context, id int64) error {
 	m.ctrl.T.Helper()
@@ -2210,6 +2240,21 @@ func (mr *MockQuerierMockRecorder) MarkPaymentNotificationProcessed(ctx, id inte
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkPaymentNotificationProcessed", reflect.TypeOf((*MockQuerier)(nil).MarkPaymentNotificationProcessed), ctx, id)
 }
 
+// MerchantHasActiveSales mocks base method.
+func (m *MockQuerier) MerchantHasActiveSales(ctx context.Context, merchantID int64) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MerchantHasActiveSales", ctx, merchantID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// MerchantHasActiveSales indicates an expected call of MerchantHasActiveSales.
+func (mr *MockQuerierMockRecorder) MerchantHasActiveSales(ctx, merchantID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MerchantHasActiveSales", reflect.TypeOf((*MockQuerier)(nil).MerchantHasActiveSales), ctx, merchantID)
+}
+
 // OrderIsExpired mocks base method.
 func (m *MockQuerier) OrderIsExpired(ctx context.Context, id int64) (bool, error) {
 	m.ctrl.T.Helper()
@@ -2223,6 +2268,21 @@ func (m *MockQuerier) OrderIsExpired(ctx context.Context, id int64) (bool, error
 func (mr *MockQuerierMockRecorder) OrderIsExpired(ctx, id interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "OrderIsExpired", reflect.TypeOf((*MockQuerier)(nil).OrderIsExpired), ctx, id)
+}
+
+// PruneExpiredCacheInvalidations mocks base method.
+func (m *MockQuerier) PruneExpiredCacheInvalidations(ctx context.Context, limit int32) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PruneExpiredCacheInvalidations", ctx, limit)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PruneExpiredCacheInvalidations indicates an expected call of PruneExpiredCacheInvalidations.
+func (mr *MockQuerierMockRecorder) PruneExpiredCacheInvalidations(ctx, limit interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PruneExpiredCacheInvalidations", reflect.TypeOf((*MockQuerier)(nil).PruneExpiredCacheInvalidations), ctx, limit)
 }
 
 // ReadyMediaAsset mocks base method.

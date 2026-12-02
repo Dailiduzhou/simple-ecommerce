@@ -25,12 +25,14 @@ func (r *CacheInvalidationRepo) FlushCacheInvalidations(ctx context.Context, lim
 	if limit < 1 || limit > 1000 {
 		return 0, fmt.Errorf("cache invalidation batch must be between 1 and 1000")
 	}
-	if r.data.rdb == nil {
-		// A peer may still be serving cached projections during a config change.
-		return 0, nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	if r.data.rdb == nil {
+		// Leave recent records for peers still serving cached projections. An
+		// expired row is pruned, not counted as a Redis recovery.
+		_, err := r.data.DB(ctx).PruneExpiredCacheInvalidations(ctx, limit)
+		return 0, err
+	}
 	count := 0
 	err := r.tx.InTx(ctx, func(ctx context.Context) error {
 		q := r.data.DB(ctx)

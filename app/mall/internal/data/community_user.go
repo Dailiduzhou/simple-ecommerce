@@ -21,7 +21,7 @@ func NewCommunityUserRepo(d *Data, tx biz.TxManager, media *MediaRepo, logger lo
 
 func (r *CommunityUserRepo) DeleteUser(ctx context.Context, id int64) error {
 	return r.tx.InTx(ctx, func(ctx context.Context) error {
-		return r.UserRepo.withAccountMutation(ctx, id, true, func(ctx context.Context) error {
+		return r.UserRepo.withAccountMutation(ctx, id, true, func(ctx context.Context, _ biz.Role) error {
 			q := r.data.DB(ctx)
 			if err := lockCommunityUser(ctx, q, id); err != nil {
 				return err

@@ -52,8 +52,11 @@ func TestProductDetailGenerationOnlyChangesAfterCommit(t *testing.T) {
 			d := newTestData(t, q, mr)
 			state := &txState{}
 			ctx := context.WithValue(WithQuerier(context.Background(), q, nil), txStateKey{}, state)
-			q.EXPECT().GetProduct(gomock.Any(), int64(42)).Return(db.Product{ID: 42, CategoryID: 7}, nil)
-			q.EXPECT().UpdateProductStatus(gomock.Any(), db.UpdateProductStatusParams{ID: 42, Status: 1}).Return(db.Product{}, nil)
+			gomock.InOrder(
+				q.EXPECT().GetProductMerchant(gomock.Any(), int64(42)).Return(int64(9), nil),
+				q.EXPECT().LockUserRoleForShare(gomock.Any(), int64(9)).Return("merchant", nil),
+				q.EXPECT().UpdateProductStatus(gomock.Any(), db.UpdateProductStatusParams{ID: 42, Status: 1, MerchantID: 9}).Return(db.Product{ID: 42, CategoryID: 7, MerchantID: 9}, nil),
+			)
 			require.NoError(t, NewProductRepo(d, nil, log.DefaultLogger).UpdateProductStatus(ctx, 42, 1))
 			require.False(t, mr.Exists(cacheGenerationStorageKey("product:42:gen")))
 			if commit {

@@ -296,7 +296,7 @@ func TestRefundPayment_UsesPersistedRefundNumberOutsideTransaction(t *testing.T)
 	payment := &PaymentDO{
 		ID: 7, OrderID: 5, UserID: 42, Amount: 10000, Currency: "CNY",
 		Method: "alipay:wap", OutTradeNo: "payment_7", ThirdPartyTxID: "trade_7",
-		Status: PaymentStatusSuccess,
+		Status: PaymentStatusSuccess, Action: refundSignedAction,
 	}
 	repo := &paymentTestRepo{payment: payment}
 	gateway := &paymentTestGateway{
@@ -312,6 +312,7 @@ func TestRefundPayment_UsesPersistedRefundNumberOutsideTransaction(t *testing.T)
 	require.True(t, result.Success)
 	require.True(t, repo.refundApplied)
 	require.Equal(t, "payment_99", gateway.refundReq.OutRefundNo)
+	require.Equal(t, "original-account", gateway.refundReq.ExpectedProviderAccount)
 	require.Equal(t, payment.Amount, gateway.refundReq.Amount)
 	require.Equal(t, PaymentStatusRefunded, payment.Status)
 }
@@ -341,7 +342,7 @@ func TestRefundPayment_AlreadySucceededIsIdempotent(t *testing.T) {
 func TestRefundPayment_RecordsProviderRejection(t *testing.T) {
 	payment := &PaymentDO{
 		ID: 7, OrderID: 5, UserID: 42, Amount: 10000, Currency: "CNY",
-		Method: "alipay:wap", OutTradeNo: "payment_7", Status: PaymentStatusSuccess,
+		Method: "alipay:wap", OutTradeNo: "payment_7", Status: PaymentStatusSuccess, Action: refundSignedAction,
 	}
 	repo := &paymentTestRepo{payment: payment}
 	gateway := &paymentTestGateway{
@@ -418,10 +419,12 @@ func TestPaymentGatewayWithoutProvidersReturnsAvailabilityError(t *testing.T) {
 
 var _ = time.Second
 
+var refundSignedAction = PaymentAction{Type: PaymentActionRedirect, Payload: json.RawMessage(`{"payload":"signed","channel_expires_at":"2026-04-01T00:00:00Z","provider_account":"original-account"}`)}
+
 func refundFixture(status string) (*PaymentDO, *PaymentRefund) {
 	payment := &PaymentDO{
 		ID: 7, OrderID: 5, UserID: 42, Amount: 10000, Currency: "CNY",
-		Method: "alipay:wap", OutTradeNo: "payment_7", Status: PaymentStatusSuccess,
+		Method: "alipay:wap", OutTradeNo: "payment_7", Status: PaymentStatusSuccess, Action: refundSignedAction,
 	}
 	refund := &PaymentRefund{
 		ID: 11, PaymentID: payment.ID, OrderID: payment.OrderID, UserID: payment.UserID,
@@ -477,7 +480,27 @@ func TestReconcilePendingRefunds_RetriesStuckRefundWithOriginalNumber(t *testing
 	require.Equal(t, 1, settled)
 	require.True(t, gateway.refundCalled)
 	require.Equal(t, refund.OutRefundNo, gateway.refundReq.OutRefundNo)
+	require.Equal(t, "original-account", gateway.refundReq.ExpectedProviderAccount)
 	require.True(t, repo.refundApplied)
+}
+
+func TestRefundPaymentWithoutIssuerStaysPending(t *testing.T) {
+	payment, refund := refundFixture(PaymentRefundStatusPending)
+	payment.Action = PaymentAction{}
+	repo := &paymentTestRepo{payment: payment, refund: refund, staleRefunds: []PaymentRefund{*refund}}
+	gateway := &paymentTestGateway{capabilities: PaymentCapabilities{SupportsRefund: true}}
+	uc := NewPaymentUsecase(gateway, repo, nil, nil, nil, nil, paymentTestID{}, log.DefaultLogger)
+	ctx := context.Background()
+
+	_, err := uc.RefundPayment(ctx, Actor{ID: 1, Role: RoleAdmin}, payment.ID)
+	require.ErrorContains(t, err, "PAYMENT_REFUND_ACCOUNT_UNKNOWN")
+	settled, err := uc.ReconcilePendingRefunds(ctx, time.Minute, 1)
+	require.NoError(t, err)
+	require.Zero(t, settled)
+	require.False(t, gateway.refundCalled)
+	require.Equal(t, 2, repo.refundErrorCalls)
+	require.NotNil(t, repo.refundDefinitive)
+	require.False(t, *repo.refundDefinitive)
 }
 
 func TestReconcilePendingRefunds_SkipsConflictWithoutSettling(t *testing.T) {

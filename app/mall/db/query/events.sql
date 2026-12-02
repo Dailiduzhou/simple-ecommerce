@@ -21,7 +21,7 @@ WHERE id = $1
 SELECT *
 FROM events
 WHERE deleted_at IS NULL
-ORDER BY start_at ASC
+ORDER BY start_at, id
 LIMIT $1 OFFSET $2;
 
 -- name: ListEventsByStatus :many
@@ -29,7 +29,7 @@ SELECT *
 FROM events
 WHERE status = $1
   AND deleted_at IS NULL
-ORDER BY start_at ASC
+ORDER BY start_at, id
 LIMIT $2 OFFSET $3;
 
 -- name: ListUpcomingEvents :many
@@ -38,7 +38,7 @@ FROM events
 WHERE status = 0
   AND start_at > CURRENT_TIMESTAMP
   AND deleted_at IS NULL
-ORDER BY start_at ASC
+ORDER BY start_at, id
 LIMIT $1 OFFSET $2;
 
 -- name: UpdateEvent :one

@@ -20,8 +20,19 @@ WHERE phone_hash = $1;
 SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE;
 
 -- name: LockUserRoleForShare :one
--- The role must stay valid until the dependent product has been inserted.
+-- Keep the merchant role valid until the catalog/checkout transaction commits.
 SELECT role FROM users WHERE id = $1 FOR SHARE;
+
+-- name: LockUserRoleForUpdate :one
+-- Serialize role changes with transactions that depend on the merchant role.
+SELECT role FROM users WHERE id = $1 FOR NO KEY UPDATE;
+
+-- name: MerchantHasActiveSales :one
+SELECT EXISTS (
+  SELECT 1 FROM products p WHERE p.merchant_id = $1 AND p.status = 1 AND p.deleted_at IS NULL
+  UNION ALL
+  SELECT 1 FROM orders o WHERE o.merchant_id = $1 AND NOT o.is_completed
+) AS has_active_sales;
 
 -- name: LockUserForReference :one
 -- Take the user FK lock before dependent rows, matching account deletion's

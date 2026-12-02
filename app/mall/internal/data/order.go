@@ -75,12 +75,17 @@ func (r *OrderRepo) CreateOrder(ctx context.Context, args biz.CreateOrderArgs) (
 		if !stderrors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		// Account deletion locks the user before cascading to addresses. Take
-		// the order's user FK lock first so checkout follows the same order.
-		if _, err := q.LockUserForReference(ctx, args.UserID); err != nil {
-			if stderrors.Is(err, pgx.ErrNoRows) {
-				return biz.ErrAddressNotFound
-			}
+		if len(itemInputs) == 0 {
+			return biz.ErrOrderInputInvalid
+		}
+		merchantID, err := q.GetProductMerchant(ctx, itemInputs[0].ProductID)
+		if stderrors.Is(err, pgx.ErrNoRows) {
+			return biz.ErrProductNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if err := lockCheckoutAccounts(ctx, q, args.UserID, merchantID); err != nil {
 			return err
 		}
 		address, err := q.GetShippingAddressForSnapshot(ctx, db.GetShippingAddressForSnapshotParams{ID: args.AddressID, UserID: args.UserID})
@@ -108,7 +113,6 @@ func (r *OrderRepo) CreateOrder(ctx context.Context, args biz.CreateOrderArgs) (
 		}
 		snapshots := make([]itemSnapshot, 0, len(itemInputs))
 		var total int64
-		var merchantID int64
 		for _, item := range itemInputs {
 			product, err := q.GetProductForOrder(ctx, item.ProductID)
 			if err != nil {
@@ -117,14 +121,12 @@ func (r *OrderRepo) CreateOrder(ctx context.Context, args biz.CreateOrderArgs) (
 				}
 				return err
 			}
-			if product.Status != 1 || product.Stock < item.Quantity {
+			if product.Status != int16(biz.ProductOnShelf) || product.Stock < item.Quantity {
 				return biz.ErrInsufficientStock
 			}
-			// One order, one collecting merchant: shipment, refund and
-			// reconciliation must always have a single responsible account.
-			if merchantID == 0 {
-				merchantID = product.MerchantID
-			} else if product.MerchantID != merchantID {
+			// Recheck against the locked rows; every item must belong to the
+			// single merchant whose role is locked for this checkout.
+			if product.MerchantID != merchantID {
 				return biz.ErrOrderMultiMerchant
 			}
 			// Charge the discounted price and snapshot it on the item, so the
@@ -230,6 +232,31 @@ func (r *OrderRepo) CreateOrder(ctx context.Context, args biz.CreateOrderArgs) (
 		}
 	})
 	return result, nil
+}
+
+// Lock both accounts before any addresses or products, as deletion and role
+// changes take user locks first. Lock by ID, and take only the stronger role
+// lock for self-checkout rather than upgrading the buyer lock later.
+func lockCheckoutAccounts(ctx context.Context, q db.Querier, buyerID, merchantID int64) error {
+	lockBuyer := func() error {
+		_, err := q.LockUserForReference(ctx, buyerID)
+		if stderrors.Is(err, pgx.ErrNoRows) {
+			return biz.ErrAddressNotFound
+		}
+		return err
+	}
+	if buyerID < merchantID {
+		if err := lockBuyer(); err != nil {
+			return err
+		}
+	}
+	if err := lockCollectingMerchant(ctx, q, merchantID); err != nil {
+		return err
+	}
+	if buyerID > merchantID {
+		return lockBuyer()
+	}
+	return nil
 }
 
 func multiplyMoney(amount, quantity int64) (int64, bool) {

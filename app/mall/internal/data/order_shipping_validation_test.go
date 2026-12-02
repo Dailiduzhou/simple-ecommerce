@@ -48,7 +48,9 @@ func TestCheckoutValidatesLockedAddressBeforeAnyWrites(t *testing.T) {
 			gomock.InOrder(
 				q.EXPECT().LockOrderIdempotency(gomock.Any(), gomock.Any()).Return(nil),
 				q.EXPECT().GetOrderByUserIdempotency(gomock.Any(), gomock.Any()).Return(db.Order{}, pgx.ErrNoRows),
+				q.EXPECT().GetProductMerchant(gomock.Any(), int64(3)).Return(orderTestMerchantID, nil),
 				q.EXPECT().LockUserForReference(gomock.Any(), int64(42)).Return(int64(42), nil),
+				q.EXPECT().LockUserRoleForShare(gomock.Any(), orderTestMerchantID).Return("merchant", nil),
 				q.EXPECT().GetShippingAddressForSnapshot(gomock.Any(), db.GetShippingAddressForSnapshotParams{ID: 9, UserID: 42}).Return(address, nil),
 			)
 			mq := &orderTestMQ{}

@@ -42,3 +42,23 @@ func (q *Queries) LockCacheInvalidations(ctx context.Context, limit int32) ([]Ca
 	}
 	return items, nil
 }
+
+const pruneExpiredCacheInvalidations = `-- name: PruneExpiredCacheInvalidations :execrows
+WITH expired AS (
+  SELECT id FROM cache_invalidations
+  WHERE created_at < statement_timestamp() - INTERVAL '24 hours'
+  ORDER BY created_at, id
+  LIMIT $1 FOR UPDATE SKIP LOCKED
+)
+DELETE FROM cache_invalidations c USING expired WHERE c.id = expired.id
+`
+
+// Keep a full day for cached peers during a rollout. This exceeds the longest
+// projection TTL (19 minutes) plus the time allowed for in-flight reads/fills.
+func (q *Queries) PruneExpiredCacheInvalidations(ctx context.Context, limit int32) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneExpiredCacheInvalidations, limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

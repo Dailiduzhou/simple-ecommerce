@@ -16,7 +16,7 @@ func TestDefaultAddressLockAllowsConcurrentCheckoutIntegration(t *testing.T) {
 	f := newCorrectnessFixture(t)
 	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
 	defer cancel()
-	_, err := f.pool.Exec(ctx, `UPDATE shipping_addresses SET receiver_phone_encrypt=$2 WHERE id=$1`, f.addressID, shippingCipher(t, "13800138000"))
+	_, err := f.pool.Exec(ctx, `UPDATE shipping_addresses SET is_default=TRUE, receiver_phone_encrypt=$2 WHERE id=$1`, f.addressID, shippingCipher(t, "13800138000"))
 	require.NoError(t, err)
 
 	// Pause checkout after its user FOR KEY SHARE and address FOR SHARE,

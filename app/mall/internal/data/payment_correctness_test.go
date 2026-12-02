@@ -160,7 +160,8 @@ func TestAlipayRefundAmbiguousRejectionsRemainPending(t *testing.T) {
 		{400, "ACQ.TRADE_NOT_EXIST", context.DeadlineExceeded},
 	} {
 		requester := &fakeAlipayTradeRequester{refundRsp: &alipayv3.TradeRefundRsp{StatusCode: tc.status, ErrResponse: alipayv3.ErrResponse{Code: tc.code}}, refundErr: tc.err}
-		result, err := newAlipayPaymentAdapterForTest(nil, requester, log.DefaultLogger).Refund(context.Background(), biz.PaymentRefundRequest{OutTradeNo: "pay", OutRefundNo: "refund", Amount: 100, Currency: "CNY"})
+		adapter := newAlipayRefundTestAdapter(requester)
+		result, err := adapter.Refund(context.Background(), biz.PaymentRefundRequest{ExpectedProviderAccount: adapter.providerAccount(), OutTradeNo: "pay", OutRefundNo: "refund", Amount: 100, Currency: "CNY"})
 		require.Error(t, err)
 		require.False(t, result.Rejection)
 	}

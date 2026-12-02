@@ -105,6 +105,9 @@ type Querier interface {
 	GetPostStats(ctx context.Context, arg GetPostStatsParams) ([]GetPostStatsRow, error)
 	GetProduct(ctx context.Context, id int64) (Product, error)
 	GetProductForOrder(ctx context.Context, id int64) (Product, error)
+	// Discover the owner before taking product row locks. Checkout rechecks this
+	// against the locked product rows before it creates an order.
+	GetProductMerchant(ctx context.Context, id int64) (int64, error)
 	GetReconciliationAction(ctx context.Context, arg GetReconciliationActionParams) (PaymentReconciliationAction, error)
 	// Call AFTER locking the product, in a separate READ COMMITTED statement.
 	// Checkout and stock restoration both hold that product lock until commit.
@@ -185,8 +188,10 @@ type Querier interface {
 	// row locks. 1279476053 is reserved for account-role mutations (media I/O uses
 	// 1279476052); the lock is held until the surrounding transaction ends.
 	LockUserRoleChanges(ctx context.Context) error
-	// The role must stay valid until the dependent product has been inserted.
+	// Keep the merchant role valid until the catalog/checkout transaction commits.
 	LockUserRoleForShare(ctx context.Context, id int64) (string, error)
+	// Serialize role changes with transactions that depend on the merchant role.
+	LockUserRoleForUpdate(ctx context.Context, id int64) (string, error)
 	MarkMediaDeleted(ctx context.Context, id int64) error
 	MarkMediaDeleting(ctx context.Context, id int64) (int64, error)
 	MarkMediaStagingCleaned(ctx context.Context, id int64) error
@@ -205,9 +210,13 @@ type Querier interface {
 	MarkPaymentFailed(ctx context.Context, arg MarkPaymentFailedParams) (Payment, error)
 	MarkPaymentNotificationFailed(ctx context.Context, arg MarkPaymentNotificationFailedParams) (int64, error)
 	MarkPaymentNotificationProcessed(ctx context.Context, id int64) (int64, error)
+	MerchantHasActiveSales(ctx context.Context, merchantID int64) (bool, error)
 	// Expiry decisions must use the database clock, not the application server's,
 	// so instances with skewed clocks cannot extend or shrink the payment window.
 	OrderIsExpired(ctx context.Context, id int64) (bool, error)
+	// Keep a full day for cached peers during a rollout. This exceeds the longest
+	// projection TTL (19 minutes) plus the time allowed for in-flight reads/fills.
+	PruneExpiredCacheInvalidations(ctx context.Context, limit int32) (int64, error)
 	ReadyMediaAsset(ctx context.Context, arg ReadyMediaAssetParams) (MediaAsset, error)
 	RecordOrderRefundError(ctx context.Context, arg RecordOrderRefundErrorParams) (OrderRefund, error)
 	RecordPaymentNotificationError(ctx context.Context, arg RecordPaymentNotificationErrorParams) (int64, error)

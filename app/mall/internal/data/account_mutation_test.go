@@ -28,7 +28,7 @@ func TestAccountMutationChecksAuthoritativeRoleUnderSharedLock(t *testing.T) {
 				r.setCache(ctx, versionedKeyForTest(t, r.data, redisKey("user", 7, "g", 0)), &biz.UserProfile{ID: 7, Role: biz.RoleUser})
 				calls := []*gomock.Call{
 					q.EXPECT().LockUserRoleChanges(gomock.Any()).Return(nil),
-					q.EXPECT().GetUserByID(gomock.Any(), int64(7)).Return(db.User{ID: 7, Role: "admin"}, nil),
+					q.EXPECT().LockUserRoleForUpdate(gomock.Any(), int64(7)).Return("admin", nil),
 					q.EXPECT().CountAdmins(gomock.Any()).Return(admins, nil),
 				}
 				if admins > 1 {
@@ -68,7 +68,7 @@ func TestAccountMutationRejectsDeletedTargetAndLockFailure(t *testing.T) {
 			} else {
 				gomock.InOrder(
 					q.EXPECT().LockUserRoleChanges(gomock.Any()).Return(nil),
-					q.EXPECT().GetUserByID(gomock.Any(), int64(7)).Return(db.User{}, pgx.ErrNoRows),
+					q.EXPECT().LockUserRoleForUpdate(gomock.Any(), int64(7)).Return("", pgx.ErrNoRows),
 				)
 			}
 			err := r.UpdateUserRole(context.Background(), 7, biz.RoleAdmin)
@@ -90,7 +90,7 @@ func TestRoleChangeDefersInvalidationUntilCommit(t *testing.T) {
 	ctx = context.WithValue(WithQuerier(ctx, q, nil), txStateKey{}, state)
 	gomock.InOrder(
 		q.EXPECT().LockUserRoleChanges(gomock.Any()).Return(nil),
-		q.EXPECT().GetUserByID(gomock.Any(), int64(7)).Return(db.User{ID: 7, Role: "user"}, nil),
+		q.EXPECT().LockUserRoleForUpdate(gomock.Any(), int64(7)).Return("user", nil),
 		q.EXPECT().UpdateUserRole(gomock.Any(), db.UpdateUserRoleParams{ID: 7, Role: "admin"}).Return(nil),
 	)
 	require.NoError(t, r.UpdateUserRole(ctx, 7, biz.RoleAdmin))

@@ -227,6 +227,19 @@ func (q *Queries) GetProductForOrder(ctx context.Context, id int64) (Product, er
 	return i, err
 }
 
+const getProductMerchant = `-- name: GetProductMerchant :one
+SELECT merchant_id FROM products WHERE id = $1 AND deleted_at IS NULL
+`
+
+// Discover the owner before taking product row locks. Checkout rechecks this
+// against the locked product rows before it creates an order.
+func (q *Queries) GetProductMerchant(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, getProductMerchant, id)
+	var merchant_id int64
+	err := row.Scan(&merchant_id)
+	return merchant_id, err
+}
+
 const incrementProductStock = `-- name: IncrementProductStock :exec
 UPDATE products
 SET stock = stock + $2,
@@ -426,18 +439,19 @@ const updateProductStatus = `-- name: UpdateProductStatus :one
 UPDATE products
 SET status = $2,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = $1
+WHERE id = $1 AND merchant_id = $3
   AND deleted_at IS NULL
 RETURNING id, merchant_id, category_id, name, price_minor, discount, stock, status, cover_image, media_assets, description, created_at, updated_at, deleted_at
 `
 
 type UpdateProductStatusParams struct {
-	ID     int64
-	Status int16
+	ID         int64
+	Status     int16
+	MerchantID int64
 }
 
 func (q *Queries) UpdateProductStatus(ctx context.Context, arg UpdateProductStatusParams) (Product, error) {
-	row := q.db.QueryRow(ctx, updateProductStatus, arg.ID, arg.Status)
+	row := q.db.QueryRow(ctx, updateProductStatus, arg.ID, arg.Status, arg.MerchantID)
 	var i Product
 	err := row.Scan(
 		&i.ID,

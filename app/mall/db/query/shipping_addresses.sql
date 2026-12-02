@@ -64,7 +64,7 @@ RETURNING *;
 UPDATE shipping_addresses
 SET is_default = FALSE,
     updated_at = CURRENT_TIMESTAMP
-WHERE user_id = $1;
+WHERE user_id = $1 AND is_default = TRUE;
 
 -- name: SetDefaultShippingAddress :execrows
 UPDATE shipping_addresses

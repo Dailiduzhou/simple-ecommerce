@@ -210,13 +210,14 @@ type PaymentCloseResult struct {
 }
 
 type PaymentRefundRequest struct {
-	Method        PaymentMethod
-	OutTradeNo    string
-	TransactionID string
-	OutRefundNo   string
-	Amount        int64
-	Currency      string
-	Reason        string
+	Method                  PaymentMethod
+	OutTradeNo              string
+	TransactionID           string
+	OutRefundNo             string
+	Amount                  int64
+	Currency                string
+	Reason                  string
+	ExpectedProviderAccount string // bound to the original payment, not the current configuration
 }
 
 type PaymentRefundResult struct {

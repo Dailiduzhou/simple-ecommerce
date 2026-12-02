@@ -121,8 +121,20 @@ func (r *UserRepo) UpdateUser(ctx context.Context, id int64, nickname, realName 
 }
 
 func (r *UserRepo) UpdateUserRole(ctx context.Context, id int64, role biz.Role) error {
-	return r.withAccountMutation(ctx, id, role != biz.RoleAdmin, func(ctx context.Context) error {
-		if err := r.data.DB(ctx).UpdateUserRole(ctx, db.UpdateUserRoleParams{ID: id, Role: string(role)}); err != nil {
+	return r.withAccountMutation(ctx, id, role != biz.RoleAdmin, func(ctx context.Context, current biz.Role) error {
+		q := r.data.DB(ctx)
+		if current.IsMerchant() && !role.IsMerchant() {
+			// The user row is already locked. Listings and checkout take the
+			// same lock in share mode before writing any product or order.
+			active, err := q.MerchantHasActiveSales(ctx, id)
+			if err != nil {
+				return err
+			}
+			if active {
+				return biz.ErrMerchantHasActiveSales
+			}
+		}
+		if err := q.UpdateUserRole(ctx, db.UpdateUserRoleParams{ID: id, Role: string(role)}); err != nil {
 			return err
 		}
 		bumpCacheGeneration(ctx, r.data.rdb, r.log, userGenerationKey(id))
@@ -135,7 +147,7 @@ func (r *UserRepo) CountAdmins(ctx context.Context) (int64, error) {
 }
 
 func (r *UserRepo) DeleteUser(ctx context.Context, id int64) error {
-	return r.withAccountMutation(ctx, id, true, func(ctx context.Context) error {
+	return r.withAccountMutation(ctx, id, true, func(ctx context.Context, _ biz.Role) error {
 		return r.deleteUser(ctx, id)
 	})
 }
