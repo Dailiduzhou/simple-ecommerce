@@ -297,7 +297,8 @@ type PaymentNotificationProviderChecker interface {
 type PaymentAdapter interface {
 	Provider() string
 	Supports(method PaymentMethod) bool
-	Capabilities(method PaymentMethod) PaymentCapabilities
+	Capabilities(method PaymentMethod) (PaymentCapabilities, error)
+	ValidatePrepay(method PaymentMethod, extension map[string]string) error
 	Prepay(context.Context, PaymentPrepayRequest) (*PaymentPrepayResult, error)
 	Query(context.Context, PaymentQueryRequest) (*PaymentQueryResult, error)
 	Close(context.Context, PaymentCloseRequest) (*PaymentCloseResult, error)
@@ -308,6 +309,7 @@ type PaymentAdapter interface {
 
 type PaymentGateway interface {
 	Capabilities(PaymentMethod) (PaymentCapabilities, error)
+	ValidatePrepay(method PaymentMethod, extension map[string]string) error
 	Prepay(context.Context, PaymentPrepayRequest) (*PaymentPrepayResult, error)
 	Query(context.Context, PaymentQueryRequest) (*PaymentQueryResult, error)
 	Close(context.Context, PaymentCloseRequest) (*PaymentCloseResult, error)
@@ -359,12 +361,13 @@ type PaymentRepo interface {
 	GetLatestPaymentByOrder(context.Context, int64) (*PaymentDO, error)
 	GetActivePaymentByOrderMethod(context.Context, int64, string) (*PaymentDO, error)
 	GetPaymentByOutTradeNo(context.Context, string) (*PaymentDO, error)
-	GetOrderExpiry(context.Context, int64) (time.Time, error)
+	GetDatabaseTime(context.Context) (time.Time, error)
 	BeginPaymentNotificationProcessing(context.Context, int64, string, string) (bool, error)
 	RecordPaymentNotificationError(context.Context, int64, string) error
 	MarkPaymentNotificationFailed(context.Context, int64, string) error
 	ApplyPayQuery(context.Context, CheckPayArgs, *PaymentQueryResult) error
 	MarkPayClosePending(context.Context, CheckPayArgs) error
+	MarkExpiredPayClosePending(context.Context, CheckPayArgs) error
 	PreparePaymentRefund(context.Context, int64, string) (*PaymentDO, *PaymentRefund, error)
 	// RecordPaymentRefundError updates only pending refunds; a state race must return an error.
 	RecordPaymentRefundError(context.Context, int64, string, bool) error

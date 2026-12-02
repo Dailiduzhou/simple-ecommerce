@@ -49,13 +49,32 @@ func (r *PaymentRepo) ApplyPayQuery(ctx context.Context, args biz.CheckPayArgs, 
 			return biz.ErrPaymentNotFound
 		}
 		// Provider absence is not an authoritative terminal result. Re-check
-		// the unissued proof under the order/payment locks before synthesizing
-		// closure, including any lease/action changes since the worker's read.
-		if args.ConfirmUnissued && (result.TradeState != biz.TradeStateClosed ||
-			!biz.CanConfirmUnissuedPayment(toBizPayment(payment), time.Now()) ||
-			(args.ReconciliationVersion == 0 && biz.ReconciliationNeedsReview(payment.ReconciliationStatus)) ||
-			!biz.ReconciliationJobCurrent(args.ReconciliationVersion, payment.ReconciliationVersion, payment.ReconciliationStatus)) {
-			return biz.ErrPaymentStateConflict
+		// the proof under the order/payment locks before synthesizing closure.
+		if args.ConfirmUnissued || !args.ConfirmSignedAbsentAt.IsZero() {
+			if result.TradeState != biz.TradeStateClosed ||
+				(args.ReconciliationVersion == 0 && biz.ReconciliationNeedsReview(payment.ReconciliationStatus)) ||
+				!biz.ReconciliationJobCurrent(args.ReconciliationVersion, payment.ReconciliationVersion, payment.ReconciliationStatus) {
+				return biz.ErrPaymentStateConflict
+			}
+			if args.ConfirmUnissued {
+				var now time.Time
+				if payment.PrepayLeaseUntil.Valid && (payment.PayChannel == "alipay:app" || payment.PayChannel == "alipay:wap") {
+					ts, err := q.GetDatabaseTime(ctx)
+					if err != nil {
+						return err
+					}
+					now = ts.Time
+				}
+				if !biz.CanConfirmUnissuedPayment(toBizPayment(payment), now) {
+					return biz.ErrPaymentStateConflict
+				}
+			} else {
+				signed, ok := biz.IssuedLocalPayment(toBizPayment(payment))
+				if !ok || args.ConfirmSignedAbsentAt.Before(signed.ExpiresAt.Add(biz.PaymentExpirySafetyMargin)) ||
+					(payment.Status != biz.PaymentStatusClosePending && payment.Status != biz.PaymentStatusClosed) {
+					return biz.ErrPaymentStateConflict
+				}
+			}
 		}
 		method, parseErr := biz.ParsePaymentMethod(payment.PayChannel)
 		if parseErr != nil {

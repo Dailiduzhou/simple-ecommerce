@@ -137,7 +137,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, snow
 	cacheInvalidationWorker := job.NewCacheInvalidationWorker(cacheInvalidationRepo)
 	workers := job.NewWorkers(checkPayWorker, expireOrderWorker, closePayWorker, reapExpiredOrdersWorker, reconcileRefundsWorker, browsingHistoryCleanupWorker, mediaSweepWorker, mediaDeleteWorker, cacheInvalidationWorker, logger)
 	v2 := job.NewPeriodicJobs()
-	paymentRiverErrorHandler := data.NewPaymentRiverErrorHandler(pool, client, logger)
+	paymentRiverErrorHandler := data.NewPaymentRiverErrorHandler(pool, dataData, logger)
 	riverClient, err := data.NewConfiguredRiverClient(pool, workers, v2, paymentRiverErrorHandler, community)
 	if err != nil {
 		cleanup2()

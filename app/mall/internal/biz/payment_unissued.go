@@ -1,6 +1,21 @@
 package biz
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
+
+// IssuedLocalPayment reads the persisted APP/WAP action whose deadline and
+// provider identity can be used to establish safe absence.
+func IssuedLocalPayment(p *PaymentDO) (signed SignedPaymentPayload, ok bool) {
+	if (p.Method != "alipay:app" && p.Method != "alipay:wap") || p.Action.Type == "" {
+		return signed, false
+	}
+	if json.Unmarshal(p.Action.Payload, &signed) != nil {
+		return SignedPaymentPayload{}, false
+	}
+	return signed, signed.ProviderAccount != "" && signed.Payload != "" && !signed.ExpiresAt.IsZero()
+}
 
 // CanConfirmUnissuedPayment is valid only after the creating state is fenced
 // off. APP/WAP sign locally and never return an action until finalize commits;

@@ -11,10 +11,11 @@ import (
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/conf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestSnowflakeGenerator_ToleratesBackwardsClocksSteps(t *testing.T) {
-	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: 1})
+	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: proto.Int32(1)})
 	require.NoError(t, err)
 
 	wall := time.Now()
@@ -49,7 +50,7 @@ func TestSnowflakeGenerator_ToleratesBackwardsClocksSteps(t *testing.T) {
 }
 
 func TestSnowflakeGenerator_BorrowsMillisecondsBeyondSequenceCapacity(t *testing.T) {
-	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: 2})
+	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: proto.Int32(2)})
 	require.NoError(t, err)
 
 	// Freeze the clock so the 4096 ids/millisecond sequence capacity is the
@@ -74,7 +75,7 @@ func TestSnowflakeGenerator_BorrowsMillisecondsBeyondSequenceCapacity(t *testing
 }
 
 func TestNewSnowflakeIDGenerator_ConfPreferred(t *testing.T) {
-	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: 7})
+	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: proto.Int32(7)})
 	require.NoError(t, err)
 	require.NotNil(t, g)
 	assert.Implements(t, (*biz.IDGenerator)(nil), g)
@@ -112,8 +113,29 @@ func TestNewSnowflakeIDGenerator_RejectsOutOfRange(t *testing.T) {
 	assert.Contains(t, err.Error(), "out of range")
 }
 
+func TestSnowflakeNodeBoundsAndExplicitZero(t *testing.T) {
+	for _, node := range []int32{0, 1023, 1024, -1} {
+		raw := strconv.FormatInt(int64(node), 10)
+		t.Run(raw, func(t *testing.T) {
+			t.Setenv(EnvSnowflakeNodeID, raw)
+			fromEnv, envErr := resolveSnowflakeNodeID(&conf.Snowflake{})
+			t.Setenv(EnvSnowflakeNodeID, "17") // explicit zero must win too
+			fromConf, confErr := resolveSnowflakeNodeID(&conf.Snowflake{NodeId: proto.Int32(node)})
+			if node < 0 || node > 1023 {
+				require.ErrorContains(t, envErr, "out of range")
+				require.ErrorContains(t, confErr, "out of range")
+				return
+			}
+			require.NoError(t, envErr)
+			require.NoError(t, confErr)
+			require.EqualValues(t, node, fromEnv)
+			require.EqualValues(t, node, fromConf)
+		})
+	}
+}
+
 func TestSnowflakeGenerator_GeneratesUniqueIDs(t *testing.T) {
-	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: 5})
+	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: proto.Int32(5)})
 	require.NoError(t, err)
 
 	const n = 200
@@ -128,7 +150,7 @@ func TestSnowflakeGenerator_GeneratesUniqueIDs(t *testing.T) {
 }
 
 func TestSnowflakeGenerator_Concurrent(t *testing.T) {
-	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: 9})
+	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: proto.Int32(9)})
 	require.NoError(t, err)
 
 	const (
@@ -161,7 +183,7 @@ func TestSnowflakeGenerator_Concurrent(t *testing.T) {
 }
 
 func TestGenerateOrderNo32_FormatAndLength(t *testing.T) {
-	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: 3})
+	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: proto.Int32(3)})
 	require.NoError(t, err)
 
 	no := g.GenerateOrderNo32("AB")
@@ -174,7 +196,7 @@ func TestGenerateOrderNo32_FormatAndLength(t *testing.T) {
 }
 
 func TestGenerateOrderNo32_NormalizesPrefix(t *testing.T) {
-	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: 3})
+	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: proto.Int32(3)})
 	require.NoError(t, err)
 
 	tooLong := g.GenerateOrderNo32("ABCDE")
@@ -187,7 +209,7 @@ func TestGenerateOrderNo32_NormalizesPrefix(t *testing.T) {
 }
 
 func TestGenerateOrderNo32_Unique(t *testing.T) {
-	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: 4})
+	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: proto.Int32(4)})
 	require.NoError(t, err)
 
 	const n = 200
@@ -202,7 +224,7 @@ func TestGenerateOrderNo32_Unique(t *testing.T) {
 }
 
 func TestGenerateOrderNo64_FormatAndLength(t *testing.T) {
-	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: 3})
+	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: proto.Int32(3)})
 	require.NoError(t, err)
 
 	const userID = 12345678
@@ -218,7 +240,7 @@ func TestGenerateOrderNo64_FormatAndLength(t *testing.T) {
 }
 
 func TestGenerateOrderNo64_NormalizesPrefix(t *testing.T) {
-	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: 3})
+	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: proto.Int32(3)})
 	require.NoError(t, err)
 
 	tooLong := g.GenerateOrderNo64("ABCDEFG", 1)
@@ -231,7 +253,7 @@ func TestGenerateOrderNo64_NormalizesPrefix(t *testing.T) {
 }
 
 func TestGenerateOrderNo64_PadsUserID(t *testing.T) {
-	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: 3})
+	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: proto.Int32(3)})
 	require.NoError(t, err)
 
 	no := g.GenerateOrderNo64("PAY", 42)
@@ -246,7 +268,7 @@ func TestGenerateOrderNo64_PadsUserID(t *testing.T) {
 }
 
 func TestGenerateOrderNo64_Unique(t *testing.T) {
-	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: 4})
+	g, err := NewSnowflakeIDGenerator(&conf.Snowflake{NodeId: proto.Int32(4)})
 	require.NoError(t, err)
 
 	const (

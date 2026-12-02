@@ -78,9 +78,9 @@ func TestOrderRepo_CreateCalculatesDatabasePriceAndSnapshotsAtomically(t *testin
 	require.NoError(t, err)
 	require.Equal(t, int64(10000), order.TotalAmount)
 	require.Equal(t, "server product", order.Items[0].ProductName)
-	require.Equal(t, "1", d.rdb.Get(context.Background(), "order:user:42:gen").Val())
-	require.Equal(t, "1", d.rdb.Get(context.Background(), "order:user:ongoing:42:gen").Val())
-	require.Equal(t, "1", d.rdb.Get(context.Background(), "product:category:7:gen").Val())
+	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey("order:user:42:gen")).Val())
+	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey("order:user:ongoing:42:gen")).Val())
+	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey("product:category:7:gen")).Val())
 	require.Equal(t, biz.ExpireOrderArgs{OrderID: 1}, mq.args)
 	require.Equal(t, expiresAt, mq.at)
 }
@@ -113,7 +113,7 @@ func TestOrderRepo_CreateIdempotency(t *testing.T) {
 		require.Equal(t, int64(7), order.ID)
 		require.Equal(t, "original-order-no", order.OutTradeNo)
 		require.Zero(t, mq.args.OrderID)
-		require.Equal(t, "", d.rdb.Get(context.Background(), "order:user:42:gen").Val())
+		require.Equal(t, "", d.rdb.Get(context.Background(), cacheGenerationStorageKey("order:user:42:gen")).Val())
 		require.Equal(t, "", d.rdb.Get(context.Background(), "product:list:gen").Val())
 	})
 

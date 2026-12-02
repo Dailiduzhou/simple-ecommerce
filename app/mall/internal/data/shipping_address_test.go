@@ -32,7 +32,7 @@ func TestShippingAddressCacheCannotCrossOwners(t *testing.T) {
 	redisServer := miniredis.RunT(t)
 	d := newTestData(t, q, redisServer)
 	repo := NewShippingAddressRepo(d, testTxManager{q: q}, log.DefaultLogger)
-	repo.setCache(context.Background(), redisKey(shippingAddressCacheKey(2, 9), "g", 0), &biz.ShippingAddress{ID: 9, UserID: 1})
+	repo.setCache(context.Background(), versionedKeyForTest(t, d, redisKey(shippingAddressCacheKey(2, 9), "g", 0)), &biz.ShippingAddress{ID: 9, UserID: 1})
 	address, err := repo.GetShippingAddress(context.Background(), 9, 2)
 	require.True(t, mallv1.IsShippingAddressNotFound(err))
 	require.Nil(t, address)
@@ -63,14 +63,14 @@ func TestSetDefaultShippingAddressIsAtomicAndInvalidatesBothDetails(t *testing.T
 	)
 	d := newTestData(t, q, redisServer)
 	repo := NewShippingAddressRepo(d, testTxManager{q: q}, log.DefaultLogger)
-	repo.setCache(context.Background(), redisKey(shippingAddressCacheKey(2, 8), "g", 0), &biz.ShippingAddress{ID: 8, UserID: 2})
-	repo.setCache(context.Background(), redisKey(shippingAddressCacheKey(2, 9), "g", 0), &biz.ShippingAddress{ID: 9, UserID: 2})
+	repo.setCache(context.Background(), versionedKeyForTest(t, d, redisKey(shippingAddressCacheKey(2, 8), "g", 0)), &biz.ShippingAddress{ID: 8, UserID: 2})
+	repo.setCache(context.Background(), versionedKeyForTest(t, d, redisKey(shippingAddressCacheKey(2, 9), "g", 0)), &biz.ShippingAddress{ID: 9, UserID: 2})
 	require.NoError(t, repo.SetDefaultShippingAddress(context.Background(), 9, 2))
 	// Both details and the list moved to a new generation, so the previously
 	// cached values can no longer be served.
-	require.Equal(t, "1", d.rdb.Get(context.Background(), shippingAddressGenerationKey(2, 8)).Val())
-	require.Equal(t, "1", d.rdb.Get(context.Background(), shippingAddressGenerationKey(2, 9)).Val())
-	require.Equal(t, "1", d.rdb.Get(context.Background(), shippingAddressListGenerationKey(2)).Val())
+	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey(shippingAddressGenerationKey(2, 8))).Val())
+	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey(shippingAddressGenerationKey(2, 9))).Val())
+	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey(shippingAddressListGenerationKey(2))).Val())
 }
 
 func TestSetDefaultShippingAddressMissingTargetDoesNotClearDefault(t *testing.T) {
@@ -82,7 +82,7 @@ func TestSetDefaultShippingAddressMissingTargetDoesNotClearDefault(t *testing.T)
 	d := newTestData(t, q, miniredis.RunT(t))
 	repo := NewShippingAddressRepo(d, testTxManager{q: q}, log.DefaultLogger)
 	require.ErrorIs(t, repo.SetDefaultShippingAddress(context.Background(), 9, 2), biz.ErrShippingAddressNotFound)
-	require.Zero(t, d.rdb.Exists(context.Background(), shippingAddressListGenerationKey(2)).Val())
+	require.Zero(t, d.rdb.Exists(context.Background(), cacheGenerationStorageKey(shippingAddressListGenerationKey(2))).Val())
 }
 
 func TestSetDefaultShippingAddressZeroRowsReturnsErrorWithoutInvalidation(t *testing.T) {
@@ -98,7 +98,7 @@ func TestSetDefaultShippingAddressZeroRowsReturnsErrorWithoutInvalidation(t *tes
 	repo := NewShippingAddressRepo(d, testTxManager{q: q}, log.DefaultLogger)
 	require.ErrorIs(t, repo.SetDefaultShippingAddress(context.Background(), 9, 2), biz.ErrShippingAddressNotFound)
 	for _, key := range []string{shippingAddressGenerationKey(2, 8), shippingAddressGenerationKey(2, 9), shippingAddressListGenerationKey(2)} {
-		require.Zero(t, d.rdb.Exists(context.Background(), key).Val(), "failed writes must not invalidate %s", key)
+		require.Zero(t, d.rdb.Exists(context.Background(), cacheGenerationStorageKey(key)).Val(), "failed writes must not invalidate %s", key)
 	}
 }
 
@@ -111,6 +111,6 @@ func TestDeleteShippingAddressLocksUserBeforeAddress(t *testing.T) {
 	d := newTestData(t, q, miniredis.RunT(t))
 	repo := NewShippingAddressRepo(d, testTxManager{q: q}, log.DefaultLogger)
 	require.NoError(t, repo.DeleteShippingAddress(context.Background(), 9, 2))
-	require.Equal(t, "1", d.rdb.Get(context.Background(), shippingAddressGenerationKey(2, 9)).Val())
-	require.Equal(t, "1", d.rdb.Get(context.Background(), shippingAddressListGenerationKey(2)).Val())
+	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey(shippingAddressGenerationKey(2, 9))).Val())
+	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey(shippingAddressListGenerationKey(2))).Val())
 }

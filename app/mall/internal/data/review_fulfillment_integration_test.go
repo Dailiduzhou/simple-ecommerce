@@ -132,7 +132,7 @@ func TestReviewFulfillmentAuditFailureRollsBackIntegration(t *testing.T) {
 	f := newCorrectnessFixture(t)
 	orderID, _ := fulfillmentOrder(t, f)
 	repo := NewOrderRepo(f.data, failFulfillmentTx{f.tx}, log.DefaultLogger)
-	key := redisKey("order", "user", f.userID, "gen")
+	key := cacheGenerationStorageKey(redisKey("order", "user", f.userID, "gen"))
 	require.NoError(t, f.rdb.Set(f.ctx, key, 7, 0).Err())
 	_, err := repo.ApplyFulfillment(f.ctx, biz.Actor{ID: f.userID, Role: biz.RoleAdmin}, shipmentInput(orderID))
 	require.ErrorContains(t, err, "audit storage unavailable")

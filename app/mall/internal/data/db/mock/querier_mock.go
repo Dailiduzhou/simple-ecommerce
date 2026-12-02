@@ -333,10 +333,10 @@ func (mr *MockQuerierMockRecorder) CreateCategory(ctx, arg interface{}) *gomock.
 }
 
 // CreateComment mocks base method.
-func (m *MockQuerier) CreateComment(ctx context.Context, arg db.CreateCommentParams) (db.PostComment, error) {
+func (m *MockQuerier) CreateComment(ctx context.Context, arg db.CreateCommentParams) (db.CreateCommentRow, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CreateComment", ctx, arg)
-	ret0, _ := ret[0].(db.PostComment)
+	ret0, _ := ret[0].(db.CreateCommentRow)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -792,6 +792,21 @@ func (mr *MockQuerierMockRecorder) GetComment(ctx, arg interface{}) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetComment", reflect.TypeOf((*MockQuerier)(nil).GetComment), ctx, arg)
 }
 
+// GetDatabaseTime mocks base method.
+func (m *MockQuerier) GetDatabaseTime(ctx context.Context) (pgtype.Timestamptz, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetDatabaseTime", ctx)
+	ret0, _ := ret[0].(pgtype.Timestamptz)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetDatabaseTime indicates an expected call of GetDatabaseTime.
+func (mr *MockQuerierMockRecorder) GetDatabaseTime(ctx interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDatabaseTime", reflect.TypeOf((*MockQuerier)(nil).GetDatabaseTime), ctx)
+}
+
 // GetDefaultShippingAddress mocks base method.
 func (m *MockQuerier) GetDefaultShippingAddress(ctx context.Context, userID int64) (db.ShippingAddress, error) {
 	m.ctrl.T.Helper()
@@ -940,21 +955,6 @@ func (m *MockQuerier) GetOrderByUserIdempotency(ctx context.Context, arg db.GetO
 func (mr *MockQuerierMockRecorder) GetOrderByUserIdempotency(ctx, arg interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetOrderByUserIdempotency", reflect.TypeOf((*MockQuerier)(nil).GetOrderByUserIdempotency), ctx, arg)
-}
-
-// GetOrderExpiryByPaymentID mocks base method.
-func (m *MockQuerier) GetOrderExpiryByPaymentID(ctx context.Context, id int64) (pgtype.Timestamptz, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetOrderExpiryByPaymentID", ctx, id)
-	ret0, _ := ret[0].(pgtype.Timestamptz)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetOrderExpiryByPaymentID indicates an expected call of GetOrderExpiryByPaymentID.
-func (mr *MockQuerierMockRecorder) GetOrderExpiryByPaymentID(ctx, id interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetOrderExpiryByPaymentID", reflect.TypeOf((*MockQuerier)(nil).GetOrderExpiryByPaymentID), ctx, id)
 }
 
 // GetOrderForUpdate mocks base method.
@@ -1970,6 +1970,21 @@ func (m *MockQuerier) LockUserRoleChanges(ctx context.Context) error {
 func (mr *MockQuerierMockRecorder) LockUserRoleChanges(ctx interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockUserRoleChanges", reflect.TypeOf((*MockQuerier)(nil).LockUserRoleChanges), ctx)
+}
+
+// LockUserRoleForShare mocks base method.
+func (m *MockQuerier) LockUserRoleForShare(ctx context.Context, id int64) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LockUserRoleForShare", ctx, id)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// LockUserRoleForShare indicates an expected call of LockUserRoleForShare.
+func (mr *MockQuerierMockRecorder) LockUserRoleForShare(ctx, id interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockUserRoleForShare", reflect.TypeOf((*MockQuerier)(nil).LockUserRoleForShare), ctx, id)
 }
 
 // MarkMediaDeleted mocks base method.

@@ -2,7 +2,6 @@ package job
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -43,47 +42,39 @@ func (w *ClosePayWorker) Work(ctx context.Context, job *river.Job[biz.ClosePayAr
 	if method.Provider != args.Provider {
 		return river.JobCancel(fmt.Errorf("close_pay provider does not match payment"))
 	}
-	var signed biz.SignedPaymentPayload
-	// Alipay APP/WAP prepay only signs parameters locally: nothing reaches the
-	// provider until the buyer invokes the signed payload. For those products a
-	// close-pending payment that never persisted an action cannot issue one,
-	// even when prepay attempts failed after incrementing the counter — a
-	// deadline-second adapter failure must not strand the order in manual
-	// reconciliation and keep its stock reserved. Wechat prepay is a network
-	// call, so a failed attempt stays indeterminate and never proves absence.
-	locallySignedProduct := method.Provider == "alipay" && (method.Product == "app" || method.Product == "wap")
-	localSigning := locallySignedProduct && payment.Action.Type != ""
-	if localSigning {
-		localSigning = json.Unmarshal(payment.Action.Payload, &signed) == nil
+	signed, issued := biz.IssuedLocalPayment(payment)
+	waitForSigner := !issued && method.Provider == "alipay" && payment.Status == biz.PaymentStatusClosePending &&
+		payment.Action.Type == "" && payment.PrepayLeaseUntil != nil
+	var checkedAt time.Time
+	if issued || waitForSigner {
+		// Sample before querying: absence is evidence only if the query itself
+		// started after the signed deadline and safety margin.
+		checkedAt, err = w.repo.GetDatabaseTime(ctx)
+		if err != nil {
+			return err
+		}
 	}
-	// An active local signer may still finish. Wait without consuming retries
-	// rather than creating a permanent manual-reconciliation incident.
-	if locallySignedProduct && payment.Status == biz.PaymentStatusClosePending && payment.Action.Type == "" &&
-		payment.PrepayLeaseUntil != nil && payment.PrepayLeaseUntil.After(time.Now()) {
-		return river.JobSnooze(max(time.Second, time.Until(*payment.PrepayLeaseUntil)))
+	if waitForSigner {
+		if wait := payment.PrepayLeaseUntil.Sub(checkedAt); wait > 0 {
+			return river.JobSnooze(max(time.Second, wait))
+		}
 	}
 	queryRequest := biz.PaymentQueryRequest{Method: method, OutTradeNo: payment.OutTradeNo,
 		TransactionID: payment.ThirdPartyTxID, ExpectedProviderAccount: signed.ProviderAccount}
-	queryStarted := time.Now()
 	query, err := w.gateway.Query(ctx, queryRequest)
 	applyArgs := biz.CheckPayArgs{PaymentID: payment.ID, Provider: method.Provider, Trigger: "close_pay", ReconciliationVersion: args.ReconciliationVersion}
 	if errors.Is(err, biz.ErrProviderOrderNotExist) {
-		// APP/WAP only generate signed parameters locally. Absence is normal,
-		// but query only counts as closure evidence after those parameters expire.
-		safeAbsent := biz.CanConfirmUnissuedPayment(payment, queryStarted)
-		applyArgs.ConfirmUnissued = safeAbsent
-
-		if localSigning {
-			if signed.ProviderAccount != "" && signed.Payload != "" && !signed.ExpiresAt.IsZero() {
-				safeAt := signed.ExpiresAt.Add(biz.PaymentExpirySafetyMargin)
-				if queryStarted.Before(safeAt) {
-					// Snoozing does not exhaust River attempts; re-query AFTER cutoff.
-					return river.JobSnooze(max(time.Second, time.Until(safeAt)))
-				}
-				safeAbsent = true
+		if issued {
+			// An unopened action can still create a trade. Snooze only on
+			// absence; existing trades can be settled or closed immediately.
+			if wait := signed.ExpiresAt.Add(biz.PaymentExpirySafetyMargin).Sub(checkedAt); wait > 0 {
+				return river.JobSnooze(max(time.Second, wait))
 			}
+			applyArgs.ConfirmSignedAbsentAt = checkedAt
+		} else {
+			applyArgs.ConfirmUnissued = biz.CanConfirmUnissuedPayment(payment, checkedAt)
 		}
-		if safeAbsent {
+		if issued || applyArgs.ConfirmUnissued {
 			return w.repo.ApplyPayQuery(ctx, applyArgs, &biz.PaymentQueryResult{
 				Method: method, OutTradeNo: payment.OutTradeNo,
 				TradeState: biz.TradeStateClosed, Amount: payment.Amount, Currency: payment.Currency,

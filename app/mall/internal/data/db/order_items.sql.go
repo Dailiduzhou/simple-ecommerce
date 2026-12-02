@@ -174,14 +174,23 @@ func (q *Queries) ListOrderProductCacheTargets(ctx context.Context, orderID int6
 }
 
 const restoreOrderItemStock = `-- name: RestoreOrderItemStock :exec
+WITH locked_items AS MATERIALIZED (
+    SELECT p.id, oi.quantity
+    FROM order_items oi
+    JOIN products p ON p.id = oi.product_id
+    WHERE oi.order_id = $1
+    ORDER BY p.id
+    FOR UPDATE OF p
+)
 UPDATE products p
-SET stock = p.stock + oi.quantity,
+SET stock = p.stock + locked_items.quantity,
     updated_at = CURRENT_TIMESTAMP
-FROM order_items oi
-WHERE oi.order_id = $1
-  AND oi.product_id = p.id
+FROM locked_items
+WHERE p.id = locked_items.id
 `
 
+// Only update rows yielded by the ordered locking scan. Cancellation, expiry
+// and refund restoration all take product locks in the same order as checkout.
 func (q *Queries) RestoreOrderItemStock(ctx context.Context, orderID int64) error {
 	_, err := q.db.Exec(ctx, restoreOrderItemStock, orderID)
 	return err

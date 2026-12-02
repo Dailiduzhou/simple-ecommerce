@@ -18,24 +18,8 @@ type sharedOrderPageRepo struct {
 	orders []Order
 }
 
-func (r *sharedOrderPageRepo) ListOrdersByUser(context.Context, int64, int32, int32) ([]Order, error) {
-	return r.orders, nil
-}
-
-func (r *sharedOrderPageRepo) ListOngoingOrdersByUser(context.Context, int64, int32, int32) ([]Order, error) {
-	return r.orders, nil
-}
-func (r *sharedOrderPageRepo) ListOrdersByMerchant(context.Context, int64, bool, int32, int32) ([]Order, error) {
-	return r.orders, nil
-}
-func (r *sharedOrderPageRepo) CountOrdersByMerchant(context.Context, int64, bool) (int64, error) {
-	return int64(len(r.orders)), nil
-}
-func (r *sharedOrderPageRepo) ListAllOrders(context.Context, bool, int32, int32) ([]Order, error) {
-	return r.orders, nil
-}
-func (r *sharedOrderPageRepo) CountAllOrders(context.Context, bool) (int64, error) {
-	return int64(len(r.orders)), nil
+func (r *sharedOrderPageRepo) ListOrderPage(context.Context, ListOrdersReq) ([]Order, int64, error) {
+	return r.orders, int64(len(r.orders)), nil
 }
 
 func TestOrderUsecase_ListOrdersOwnsShippingPage(t *testing.T) {

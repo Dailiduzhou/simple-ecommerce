@@ -14,15 +14,9 @@ type reviewProducts struct {
 	total    int64
 }
 
-func (r *reviewProducts) CountProducts(_ context.Context, _ int64, id int64) (int64, error) {
+func (r *reviewProducts) ListProductPage(_ context.Context, _, id int64, _, _ int32) ([]Product, int64, error) {
 	r.category = id
-	return r.total, nil
-}
-func (r *reviewProducts) ListProducts(context.Context, int64, int32, int32) ([]Product, error) {
-	return []Product{{ID: 1}}, nil
-}
-func (r *reviewProducts) ListProductsByCategory(context.Context, int64, int64, int32, int32) ([]Product, error) {
-	return []Product{{ID: 2}}, nil
+	return nil, r.total, nil
 }
 func TestReviewProductTotals(t *testing.T) {
 	for _, category := range []int64{0, 9} {

@@ -12,6 +12,42 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestPollingCloseUsesLockedDatabaseDeadlineIntegration(t *testing.T) {
+	f := newCorrectnessFixture(t)
+	orderID, paymentID, _ := f.seedPayment(t, biz.PaymentStatusPending)
+	_, err := f.pool.Exec(f.ctx, `UPDATE orders SET expires_at=clock_timestamp()+interval '10 minutes' WHERE id=$1`, orderID)
+	require.NoError(t, err)
+	_, err = f.pool.Exec(f.ctx, `INSERT INTO order_items (order_id, product_id, quantity, unit_price_minor, product_name_snapshot) VALUES ($1,$2,1,12345,'snapshot')`, orderID, f.productID)
+	require.NoError(t, err)
+	_, err = f.pool.Exec(f.ctx, `UPDATE products SET stock=99 WHERE id=$1`, f.productID)
+	require.NoError(t, err)
+	repo := NewPaymentRepoWithJobs(f.data, f.tx, NewPaymentMQRepo(f.riverClient, log.DefaultLogger), log.DefaultLogger)
+	// The queued deadline looks long expired and trigger is just caller metadata.
+	args := biz.CheckPayArgs{PaymentID: paymentID, Trigger: biz.PaymentTriggerAPIClose, OrderExpiresAt: time.Now().Add(-time.Hour)}
+	require.ErrorIs(t, repo.MarkExpiredPayClosePending(f.ctx, args), biz.ErrOrderNotExpired)
+	var paymentStatus, orderStatus string
+	var queued, stock int32
+	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT p.status, o.status FROM payments p JOIN orders o ON p.order_id=o.id WHERE p.id=$1`, paymentID).Scan(&paymentStatus, &orderStatus))
+	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT stock FROM products WHERE id=$1`, f.productID).Scan(&stock))
+	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT count(*) FROM river_job WHERE kind='close_pay' AND (args->>'payment_id')::bigint=$1`, paymentID).Scan(&queued))
+	require.Equal(t, biz.PaymentStatusPending, paymentStatus)
+	require.Equal(t, biz.OrderStatusPendingPayment, orderStatus)
+	require.EqualValues(t, 99, stock)
+	require.Zero(t, queued)
+
+	_, err = f.pool.Exec(f.ctx, `UPDATE orders SET expires_at=clock_timestamp()-interval '2 minutes' WHERE id=$1`, orderID)
+	require.NoError(t, err)
+	require.NoError(t, repo.MarkExpiredPayClosePending(f.ctx, args))
+	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT status FROM payments WHERE id=$1`, paymentID).Scan(&paymentStatus))
+	require.Equal(t, biz.PaymentStatusClosePending, paymentStatus)
+
+	// Explicit close is permitted inside the window; it never relies on job metadata.
+	_, explicitID, _ := f.seedPayment(t, biz.PaymentStatusPending)
+	require.NoError(t, repo.MarkPayClosePending(f.ctx, biz.CheckPayArgs{PaymentID: explicitID}))
+	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT status FROM payments WHERE id=$1`, explicitID).Scan(&paymentStatus))
+	require.Equal(t, biz.PaymentStatusClosePending, paymentStatus)
+}
+
 func TestReviewPaymentWindowUsesDatabaseClockIntegration(t *testing.T) {
 	f := newCorrectnessFixture(t)
 	orders := NewOrderRepoWithJobs(f.data, f.tx, NewPaymentMQRepo(f.riverClient, log.DefaultLogger), integrationAuthConfig(), log.DefaultLogger)

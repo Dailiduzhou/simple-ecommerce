@@ -25,7 +25,7 @@ func TestAccountMutationChecksAuthoritativeRoleUnderSharedLock(t *testing.T) {
 				r := NewUserRepo(newTestData(t, q, mr), log.DefaultLogger)
 				r.tx = testTxManager{q: q}
 				// A stale public profile must never bypass the authoritative check.
-				r.setCache(ctx, redisKey("user", 7, "g", 0), &biz.UserProfile{ID: 7, Role: biz.RoleUser})
+				r.setCache(ctx, versionedKeyForTest(t, r.data, redisKey("user", 7, "g", 0)), &biz.UserProfile{ID: 7, Role: biz.RoleUser})
 				calls := []*gomock.Call{
 					q.EXPECT().LockUserRoleChanges(gomock.Any()).Return(nil),
 					q.EXPECT().GetUserByID(gomock.Any(), int64(7)).Return(db.User{ID: 7, Role: "admin"}, nil),
@@ -47,10 +47,10 @@ func TestAccountMutationChecksAuthoritativeRoleUnderSharedLock(t *testing.T) {
 				}
 				if admins == 1 {
 					require.ErrorIs(t, err, biz.ErrLastAdmin)
-					require.False(t, mr.Exists(userGenerationKey(7)), "rejected writes cannot invalidate caches")
+					require.False(t, mr.Exists(cacheGenerationStorageKey(userGenerationKey(7))), "rejected writes cannot invalidate caches")
 				} else {
 					require.NoError(t, err)
-					require.Equal(t, "1", r.data.rdb.Get(ctx, userGenerationKey(7)).Val())
+					require.Equal(t, "1", r.data.rdb.Get(ctx, cacheGenerationStorageKey(userGenerationKey(7))).Val())
 				}
 			})
 		}
@@ -94,8 +94,9 @@ func TestRoleChangeDefersInvalidationUntilCommit(t *testing.T) {
 		q.EXPECT().UpdateUserRole(gomock.Any(), db.UpdateUserRoleParams{ID: 7, Role: "admin"}).Return(nil),
 	)
 	require.NoError(t, r.UpdateUserRole(ctx, 7, biz.RoleAdmin))
-	require.False(t, mr.Exists(userGenerationKey(7)))
+	key := cacheGenerationStorageKey(userGenerationKey(7))
+	require.False(t, mr.Exists(key))
 	require.Len(t, state.afterCommit, 1)
 	state.afterCommit[0]()
-	require.Equal(t, "1", r.data.rdb.Get(ctx, userGenerationKey(7)).Val())
+	require.Equal(t, "1", r.data.rdb.Get(ctx, key).Val())
 }

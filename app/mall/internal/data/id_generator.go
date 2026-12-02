@@ -105,16 +105,19 @@ func (g *snowflakeGenerator) clockRollbacks() int64 {
 }
 
 func resolveSnowflakeNodeID(c *conf.Snowflake) (int64, error) {
-	if c != nil && c.NodeId > 0 {
-		return int64(c.NodeId), nil
-	}
-	raw := os.Getenv(EnvSnowflakeNodeID)
-	if raw == "" {
-		return 0, fmt.Errorf("snowflake node_id is required: set %s or conf.snowflake.node_id", EnvSnowflakeNodeID)
-	}
-	nodeID, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("invalid %s=%q: %w", EnvSnowflakeNodeID, raw, err)
+	var nodeID int64
+	if c != nil && c.NodeId != nil {
+		nodeID = int64(c.GetNodeId())
+	} else {
+		raw := os.Getenv(EnvSnowflakeNodeID)
+		if raw == "" {
+			return 0, fmt.Errorf("snowflake node_id is required: set %s or conf.snowflake.node_id", EnvSnowflakeNodeID)
+		}
+		var err error
+		nodeID, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("invalid %s=%q: %w", EnvSnowflakeNodeID, raw, err)
+		}
 	}
 	if nodeID < 0 || nodeID > snowflakeMaxNode() {
 		return 0, fmt.Errorf("snowflake node_id out of range [0,%d]: got %d", snowflakeMaxNode(), nodeID)

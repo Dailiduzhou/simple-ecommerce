@@ -29,8 +29,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    # Authenticate the cache that holds the jwt blacklist and limiter budgets:
-    # an unauthenticated Redis lets anyone with network access clear them.
+    # Isolate sessions and rate limits from the disposable projection cache.
     command: ["redis-server", "/usr/local/etc/redis/redis.conf", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD}"]
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
@@ -39,11 +38,19 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    mem_limit: 128m
+    mem_limit: 96m
     volumes:
       - ./deploy/redis.conf:/usr/local/etc/redis/redis.conf:ro
     ports:
       - "6379:6379"
+
+  redis-cache:
+    image: redis:7-alpine
+    command: ["redis-server", "/usr/local/etc/redis/cache.conf", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD}"]
+    mem_limit: 32m
+    restart: unless-stopped
+    volumes:
+      - ./deploy/redis-cache.conf:/usr/local/etc/redis/cache.conf:ro
 
   jaeger:
     image: jaegertracing/all-in-one:1.60
@@ -176,6 +183,8 @@ services:
       STORAGE_USE_TLS: ${STORAGE_USE_TLS:-false}
       STORAGE_PUBLIC_USE_TLS: ${STORAGE_PUBLIC_USE_TLS:-false}
       STORAGE_ALLOW_INSECURE: ${STORAGE_ALLOW_INSECURE:-false}
+      CACHE_REDIS_ADDR: redis-cache:6379
+      CACHE_REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
       SNOWFLAKE_NODE_ID: ${SNOWFLAKE_NODE_ID:-1}
       PAYMENT_CALLBACK_BASE_URL: ${PAYMENT_CALLBACK_BASE_URL:-}
       PAYMENT_ALIPAY_ENABLED: ${PAYMENT_ALIPAY_ENABLED:-false}
@@ -186,12 +195,8 @@ services:
       ALIPAY_PUBLIC_KEY_PATH: /data/certs/alipayPublicCert.crt
       ALIPAY_ROOT_KEY_PATH: /data/certs/alipayRootCert.crt
       ALIPAY_NOTIFY_URL: ${ALIPAY_NOTIFY_URL:-}
+      ALIPAY_RETURN_URL_ORIGINS: ${ALIPAY_RETURN_URL_ORIGINS:-}
       PAYMENT_WECHAT_ENABLED: ${PAYMENT_WECHAT_ENABLED:-false}
-      WECHAT_APP_ID: ${WECHAT_APP_ID:-}
-      WECHAT_MCH_ID: ${WECHAT_MCH_ID:-}
-      WECHAT_API_KEY: ${WECHAT_API_KEY:-}
-      WECHAT_IS_PRODUCTION: ${WECHAT_IS_PRODUCTION:-false}
-      WECHAT_NOTIFY_URL: ${WECHAT_NOTIFY_URL:-}
     mem_limit: 768m
     volumes:
       - ./app/mall/configs:/data/conf:ro

@@ -19,6 +19,10 @@ WHERE phone_hash = $1;
 -- Allow checkout's user FK KEY SHARE lock while it holds an address FOR SHARE.
 SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE;
 
+-- name: LockUserRoleForShare :one
+-- The role must stay valid until the dependent product has been inserted.
+SELECT role FROM users WHERE id = $1 FOR SHARE;
+
 -- name: LockUserForReference :one
 -- Take the user FK lock before dependent rows, matching account deletion's
 -- lock order while allowing non-key user updates and default-address switches.

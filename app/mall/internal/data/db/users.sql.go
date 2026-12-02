@@ -157,6 +157,18 @@ func (q *Queries) LockUserRoleChanges(ctx context.Context) error {
 	return err
 }
 
+const lockUserRoleForShare = `-- name: LockUserRoleForShare :one
+SELECT role FROM users WHERE id = $1 FOR SHARE
+`
+
+// The role must stay valid until the dependent product has been inserted.
+func (q *Queries) LockUserRoleForShare(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRow(ctx, lockUserRoleForShare, id)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const updateUser = `-- name: UpdateUser :one
 UPDATE users
 SET nickname = $2,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/biz"
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/data/db"
@@ -50,7 +51,7 @@ func TestStaleManualPollCannotEnqueueUnversionedClose(t *testing.T) {
 		q.EXPECT().ListPaymentsByOrderForUpdate(gomock.Any(), payment.OrderID).Return([]db.Payment{payment}, nil),
 	)
 	repo := NewPaymentRepo(nil, testTxManager{q: q}, log.DefaultLogger)
-	require.NoError(t, repo.MarkPayClosePending(context.Background(), biz.CheckPayArgs{PaymentID: payment.ID, ReconciliationVersion: 2}))
+	require.NoError(t, repo.MarkExpiredPayClosePending(context.Background(), biz.CheckPayArgs{PaymentID: payment.ID, ReconciliationVersion: 2}))
 }
 
 func TestGetPaymentForJobReadsDatabase(t *testing.T) {
@@ -74,15 +75,18 @@ func TestManualPollPreservesVersionWhenEnqueuingClose(t *testing.T) {
 	payment.ReconciliationStatus = biz.ReconciliationStatusProcessing
 	closed := payment
 	closed.Status = biz.PaymentStatusClosePending
+	now := time.Now()
+	order := db.Order{ID: payment.OrderID, Status: biz.OrderStatusPendingPayment, ExpiresAt: pgtype.Timestamptz{Time: now.Add(-time.Hour), Valid: true}}
 	gomock.InOrder(
 		q.EXPECT().GetPayment(gomock.Any(), payment.ID).Return(payment, nil),
-		q.EXPECT().GetOrderForUpdate(gomock.Any(), payment.OrderID).Return(db.Order{ID: payment.OrderID}, nil),
+		q.EXPECT().GetOrderForUpdate(gomock.Any(), payment.OrderID).Return(order, nil),
 		q.EXPECT().ListPaymentsByOrderForUpdate(gomock.Any(), payment.OrderID).Return([]db.Payment{payment}, nil),
+		q.EXPECT().GetDatabaseTime(gomock.Any()).Return(pgtype.Timestamptz{Time: now, Valid: true}, nil),
 		q.EXPECT().MarkPaymentClosePending(gomock.Any(), payment.ID).Return(closed, nil),
 	)
 	jobs := &reconciliationRetryJobs{t: t}
 	repo := NewPaymentRepoWithJobs(&Data{q: q}, testTxManager{q: q}, jobs, log.DefaultLogger)
-	require.NoError(t, repo.MarkPayClosePending(context.Background(), biz.CheckPayArgs{PaymentID: payment.ID, Provider: "wechat", Trigger: "manual_reconciliation", ReconciliationVersion: 2}))
+	require.NoError(t, repo.MarkExpiredPayClosePending(context.Background(), biz.CheckPayArgs{PaymentID: payment.ID, Provider: "wechat", Trigger: "manual_reconciliation", ReconciliationVersion: 2}))
 	require.NotNil(t, jobs.close)
 	require.EqualValues(t, 2, jobs.close.ReconciliationVersion)
 }

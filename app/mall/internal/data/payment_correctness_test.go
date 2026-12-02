@@ -7,21 +7,25 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/xml"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/biz"
+	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/conf"
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/data/db"
 	mockdb "github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/data/db/mock"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/go-pay/gopay"
-	"github.com/go-pay/gopay/alipay"
 	alipayv3 "github.com/go-pay/gopay/alipay/v3"
 	"github.com/golang/mock/gomock"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -38,19 +42,33 @@ func TestAlipayCloseStatusConflictIsNotClosed(t *testing.T) {
 	require.False(t, result.Success)
 }
 
-func TestAlipaySignedParametersBindProductAndAbsoluteExpiry(t *testing.T) {
+func configuredAlipayAdapterForTest(t *testing.T) (*AlipayPaymentAdapter, *rsa.PrivateKey) {
+	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 	rawKey := base64.StdEncoding.EncodeToString(x509.MarshalPKCS1PrivateKey(key))
-	client, err := alipayv3.NewClientV3("app_1", rawKey, false)
+	cert := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), SignatureAlgorithm: x509.SHA256WithRSA}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
 	require.NoError(t, err)
-	signer, err := alipay.NewClient("app_1", rawKey, false)
+	certPath := filepath.Join(t.TempDir(), "fixture.crt")
+	require.NoError(t, os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600))
+	t.Setenv(EnvPaymentCallbackBaseURL, "")
+	t.Setenv(EnvAlipayNotifyURL, "https://merchant.example/notify")
+	t.Setenv(EnvAlipayReturnURLOrigins, "https://merchant.example, https://app.example:8443")
+	adapters, err := NewPaymentAdapters(&conf.Payment{Alipay: &conf.Alipay{
+		Enabled: true, AppId: "app_1", PrivateKey: rawKey,
+		AppCertPath: certPath, AlipayPublicCertPath: certPath, AlipayRootCertPath: certPath,
+	}}, log.DefaultLogger)
 	require.NoError(t, err)
-	client.AppCertSN, signer.AppCertSN = "app_cert", "app_cert"
-	client.AliPayRootCertSN, signer.AliPayRootCertSN = "root_cert", "root_cert"
-	adapter := NewAlipayPaymentAdapter(client, log.DefaultLogger)
-	adapter.wapSigner = signer
-	adapter.notifyURL = "https://merchant.example/notify"
+	require.Len(t, adapters, 1)
+	return adapters[0].(*AlipayPaymentAdapter), key
+}
+
+func TestAlipaySignedParametersBindProductAndAbsoluteExpiry(t *testing.T) {
+	adapter, key := configuredAlipayAdapterForTest(t)
+	require.False(t, adapter.client.IsProd)
+	require.False(t, adapter.signer.IsProd)
 	// Deliberately behind the process clock: the adapter must sign the absolute
 	// database deadline without making its own payability decision.
 	deadline := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -58,6 +76,17 @@ func TestAlipaySignedParametersBindProductAndAbsoluteExpiry(t *testing.T) {
 		t.Run(product, func(t *testing.T) {
 			request := biz.PaymentPrepayRequest{Method: biz.PaymentMethod{Provider: "alipay", Product: product},
 				OutTradeNo: "pay_1", Amount: 12345, Currency: "CNY", Description: "order", ExpiresAt: deadline}
+			const returnURL = "https://app.example:8443/orders?paid=1"
+			if product == "wap" {
+				request.Extension = map[string]string{"return_url": returnURL}
+				for _, bad := range []string{"", "http://merchant.example/", "https://merchant.example.evil/", "https://merchant.example@evil.test/", "https://app.example/orders"} {
+					request.Extension["return_url"] = bad
+					_, err := adapter.Prepay(context.Background(), request)
+					require.ErrorContains(t, err, "allowed HTTPS URL")
+				}
+				request.Extension["return_url"] = returnURL
+			}
+			before := time.Now().Truncate(time.Second)
 			result, err := adapter.Prepay(context.Background(), request)
 			require.NoError(t, err)
 			var action biz.SignedPaymentPayload
@@ -78,9 +107,25 @@ func TestAlipaySignedParametersBindProductAndAbsoluteExpiry(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "alipay.trade."+product+".pay", values.Get("method"))
 			require.Equal(t, "app_1", values.Get("app_id"))
-			require.Equal(t, "app_cert", values.Get("app_cert_sn"))
-			require.Equal(t, "root_cert", values.Get("alipay_root_cert_sn"))
+			require.NotEmpty(t, adapter.client.AppCertSN)
+			require.Equal(t, adapter.client.AppCertSN, values.Get("app_cert_sn"))
+			require.NotEmpty(t, adapter.client.AliPayRootCertSN)
+			require.Equal(t, adapter.client.AliPayRootCertSN, values.Get("alipay_root_cert_sn"))
 			require.Equal(t, adapter.notifyURL, values.Get("notify_url"))
+			stamp, err := time.ParseInLocation("2006-01-02 15:04:05", values.Get("timestamp"), time.FixedZone("CST", 8*3600))
+			require.NoError(t, err)
+			require.False(t, stamp.Before(before) || stamp.After(time.Now()), "public timestamp must be Shanghai local time")
+			if product == "wap" {
+				require.Equal(t, returnURL, values.Get("return_url"))
+				request.Extension = nil
+				withoutReturn, err := adapter.Prepay(context.Background(), request)
+				require.NoError(t, err)
+				var action biz.SignedPaymentPayload
+				require.NoError(t, json.Unmarshal(withoutReturn.Action.Payload, &action))
+				u, err := url.Parse(action.Payload)
+				require.NoError(t, err)
+				require.Empty(t, u.Query().Get("return_url"))
+			}
 			var body map[string]any
 			require.NoError(t, json.Unmarshal([]byte(values.Get("biz_content")), &body))
 			require.Equal(t, wantProduct, body["product_code"])
@@ -100,30 +145,6 @@ func TestAlipaySignedParametersBindProductAndAbsoluteExpiry(t *testing.T) {
 			request.ExpiresAt = time.Time{}
 			_, err = adapter.Prepay(context.Background(), request)
 			require.ErrorIs(t, err, biz.ErrOrderExpired)
-		})
-	}
-}
-
-func TestWechatUntrustedMissingOrderNeverAuthorizesClose(t *testing.T) {
-	for _, problem := range []string{"signature", "appid", "mch_id", "transport"} {
-		t.Run(problem, func(t *testing.T) {
-			fields := gopay.BodyMap{"return_code": "SUCCESS", "result_code": "FAIL", "err_code": "ORDERNOTEXIST", "appid": "app_1", "mch_id": "mch_1"}
-			if problem == "appid" || problem == "mch_id" {
-				fields.Set(problem, "other")
-			}
-			if problem == "transport" {
-				fields.Set("return_code", "FAIL")
-			}
-			response := signedWechatXML(t, fields)
-			if problem == "signature" {
-				fields.Set("sign", "invalid")
-				encoded, err := xml.Marshal(fields)
-				require.NoError(t, err)
-				response = string(encoded)
-			}
-			_, err := testWechatAdapterXML(t, response).Query(context.Background(), biz.PaymentQueryRequest{OutTradeNo: "pay_1"})
-			require.Error(t, err)
-			require.NotErrorIs(t, err, biz.ErrProviderOrderNotExist)
 		})
 	}
 }

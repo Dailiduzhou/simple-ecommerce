@@ -13,25 +13,9 @@ type orderScopeRepo struct {
 	buyerID, merchantID int64
 }
 
-func (r *orderScopeRepo) ListOrdersByUser(_ context.Context, id int64, _, _ int32) ([]Order, error) {
-	r.buyerID = id
-	return nil, nil
-}
-func (r *orderScopeRepo) ListOngoingOrdersByUser(ctx context.Context, id int64, limit, offset int32) ([]Order, error) {
-	return r.ListOrdersByUser(ctx, id, limit, offset)
-}
-func (r *orderScopeRepo) CountOrdersByUser(context.Context, int64) (int64, error) {
-	return 0, nil
-}
-func (r *orderScopeRepo) CountOngoingOrdersByUser(context.Context, int64) (int64, error) {
-	return 0, nil
-}
-func (r *orderScopeRepo) ListOrdersByMerchant(_ context.Context, id int64, _ bool, _, _ int32) ([]Order, error) {
-	r.merchantID = id
-	return nil, nil
-}
-func (r *orderScopeRepo) CountOrdersByMerchant(context.Context, int64, bool) (int64, error) {
-	return 0, nil
+func (r *orderScopeRepo) ListOrderPage(_ context.Context, req ListOrdersReq) ([]Order, int64, error) {
+	r.buyerID, r.merchantID = req.UserID, req.MerchantID
+	return nil, 0, nil
 }
 
 func TestOrderListScopesPurchasesAndSalesWithoutMutatingRequest(t *testing.T) {

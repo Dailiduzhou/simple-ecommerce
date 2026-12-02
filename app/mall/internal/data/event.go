@@ -87,8 +87,8 @@ func (r *EventRepo) ListEvents(ctx context.Context, status *int32, limit int32, 
 			return nil, err
 		}
 	}
-	generation := readCacheGeneration(ctx, r.data.rdb, r.log, "event:list:gen")
-	key := generationCacheKey(generation, eventListPresenceCacheKey(generation, status, limit, offset))
+	version := readCacheGeneration(ctx, r.data.rdb, r.log, "event:list:gen")
+	key := generationCacheKey(version, eventListPresenceCacheKey(version.generation, status, limit, offset))
 	return cacheAside(ctx, r.data, r.log, key, r.getListCache, r.setListCache, func() ([]biz.Event, error) {
 		var rows []db.Event
 		var err error
@@ -181,22 +181,6 @@ func eventGenerationKey(id int64) string {
 
 func eventCacheKey(id int64) string {
 	return redisKey("event", id)
-}
-
-func eventListCacheKey(generationOrStatus int64, values ...int32) string {
-	var generation int64
-	var status, limit, offset int32
-	if len(values) == 2 { // legacy test helper form: status, limit, offset
-		status, limit, offset = int32(generationOrStatus), values[0], values[1]
-	} else if len(values) == 3 {
-		generation, status, limit, offset = generationOrStatus, values[0], values[1], values[2]
-	} else {
-		return "event:list:invalid"
-	}
-	if status > 0 {
-		return redisKey("event", "list", generation, "status", status, limit, offset)
-	}
-	return redisKey("event", "list", generation, "all", limit, offset)
 }
 
 func toPgTimestamp(t time.Time) pgtype.Timestamptz {

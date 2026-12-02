@@ -21,6 +21,7 @@ type workerGateway struct {
 	err        error
 	query      biz.PaymentQueryRequest
 	queries    int
+	closes     int
 	closeErr   error
 	afterClose *biz.PaymentQueryResult
 }
@@ -28,6 +29,8 @@ type workerGateway struct {
 func (g *workerGateway) Capabilities(biz.PaymentMethod) (biz.PaymentCapabilities, error) {
 	return biz.PaymentCapabilities{SupportsClose: true}, nil
 }
+
+func (*workerGateway) ValidatePrepay(biz.PaymentMethod, map[string]string) error { return nil }
 
 func (g *workerGateway) Prepay(context.Context, biz.PaymentPrepayRequest) (*biz.PaymentPrepayResult, error) {
 	return nil, nil
@@ -40,6 +43,7 @@ func (g *workerGateway) Query(_ context.Context, req biz.PaymentQueryRequest) (*
 }
 
 func (g *workerGateway) Close(context.Context, biz.PaymentCloseRequest) (*biz.PaymentCloseResult, error) {
+	g.closes++
 	if g.afterClose != nil {
 		g.result = g.afterClose
 	}
@@ -71,8 +75,8 @@ type workerRepo struct {
 	reconciled           *biz.ReconciliationFailure
 	closePendingCalls    int
 	closePendingArgs     biz.CheckPayArgs
-	orderExpiry          time.Time
-	orderExpiryErr       error
+	databaseTime         time.Time
+	closePendingErr      error
 }
 
 func (r *workerRepo) CreatePayment(context.Context, biz.CreatePaymentArgs) (*biz.PaymentDO, error) {
@@ -98,8 +102,8 @@ func (r *workerRepo) GetActivePaymentByOrderMethod(context.Context, int64, strin
 func (r *workerRepo) GetPaymentByOutTradeNo(context.Context, string) (*biz.PaymentDO, error) {
 	return r.payment, nil
 }
-func (r *workerRepo) GetOrderExpiry(context.Context, int64) (time.Time, error) {
-	return r.orderExpiry, r.orderExpiryErr
+func (r *workerRepo) GetDatabaseTime(context.Context) (time.Time, error) {
+	return r.databaseTime, nil
 }
 
 func (r *workerRepo) BeginPaymentNotificationProcessing(_ context.Context, id int64, _, _ string) (bool, error) {
@@ -123,10 +127,13 @@ func (r *workerRepo) ApplyPayQuery(_ context.Context, args biz.CheckPayArgs, res
 	r.appliedResult = result
 	return nil
 }
-func (r *workerRepo) MarkPayClosePending(_ context.Context, args biz.CheckPayArgs) error {
+func (r *workerRepo) MarkPayClosePending(context.Context, biz.CheckPayArgs) error {
+	panic("polling must never use the explicit close path")
+}
+func (r *workerRepo) MarkExpiredPayClosePending(_ context.Context, args biz.CheckPayArgs) error {
 	r.closePendingCalls++
 	r.closePendingArgs = args
-	return nil
+	return r.closePendingErr
 }
 func (r *workerRepo) PreparePaymentRefund(context.Context, int64, string) (*biz.PaymentDO, *biz.PaymentRefund, error) {
 	return nil, nil, nil
@@ -240,13 +247,12 @@ func TestCheckPayWorker_PendingPollsSnoozeByInterval(t *testing.T) {
 func TestCheckPayWorker_ExhaustionSnoozesUntilOrderExpiry(t *testing.T) {
 	method := biz.PaymentMethod{Provider: "wechat", Product: "native"}
 	payment := &biz.PaymentDO{ID: 8, Status: biz.PaymentStatusPending, Method: method.String(), OutTradeNo: "pay_8"}
-	// Still pending at the provider and the order window has ~25 minutes left:
-	// poll exhaustion must not close the payment, only snooze to the deadline.
+	// Even if the queued deadline looks expired, PostgreSQL may disagree.
 	gateway := &workerGateway{result: &biz.PaymentQueryResult{Method: method, OutTradeNo: "pay_8", TradeState: biz.TradeStateNotPay}}
-	repo := &workerRepo{payment: payment}
+	repo := &workerRepo{payment: payment, closePendingErr: &biz.PayCloseTooEarly{RetryAfter: 26 * time.Minute}}
 	worker := NewCheckPayWorker(gateway, repo, log.DefaultLogger)
 	worker.recordOutput = func(context.Context, pollOutput) error { return nil }
-	expiry := time.Now().Add(25 * time.Minute)
+	expiry := time.Now().Add(-25 * time.Minute)
 	job := &river.Job[biz.CheckPayArgs]{
 		JobRow: &rivertype.JobRow{Attempt: 1},
 		Args:   biz.CheckPayArgs{PaymentID: 8, Provider: "wechat", NotificationID: 17, Trigger: "prepay", MaxPolls: 1, PollIntervalSeconds: 10, OrderExpiresAt: expiry},
@@ -254,10 +260,9 @@ func TestCheckPayWorker_ExhaustionSnoozesUntilOrderExpiry(t *testing.T) {
 	err := worker.Work(context.Background(), job)
 	var snooze *river.JobSnoozeError
 	require.True(t, errors.As(err, &snooze))
-	// The snooze must land on the order deadline plus the safety margin,
-	// not on some other arbitrary delay.
-	require.InDelta(t, float64(26*time.Minute), float64(snooze.Duration), float64(30*time.Second))
-	require.Zero(t, repo.closePendingCalls)
+	require.Equal(t, 26*time.Minute, snooze.Duration)
+	require.Equal(t, 1, repo.closePendingCalls)
+	require.Empty(t, repo.notificationError)
 }
 
 func TestCheckPayWorker_ExhaustionClosesOnlyAfterOrderExpiry(t *testing.T) {
@@ -277,15 +282,14 @@ func TestCheckPayWorker_ExhaustionClosesOnlyAfterOrderExpiry(t *testing.T) {
 	require.Equal(t, 1, repo.closePendingCalls)
 }
 
-func TestCheckPayWorker_ExhaustionWithoutDeadlineKeepsLegacyClose(t *testing.T) {
+func TestCheckPayWorker_ExhaustionWithoutDeadlineDelegatesToRepository(t *testing.T) {
 	method := biz.PaymentMethod{Provider: "wechat", Product: "native"}
 	payment := &biz.PaymentDO{ID: 8, Status: biz.PaymentStatusPending, Method: method.String(), OutTradeNo: "pay_8"}
 	gateway := &workerGateway{result: &biz.PaymentQueryResult{Method: method, OutTradeNo: "pay_8", TradeState: biz.TradeStateNotPay}}
 	repo := &workerRepo{payment: payment}
 	worker := NewCheckPayWorker(gateway, repo, log.DefaultLogger)
 	worker.recordOutput = func(context.Context, pollOutput) error { return nil }
-	// Zero deadline and no order row behind the lookup: legacy close-on-
-	// exhaustion still applies so the worker never wedges on old args.
+	// Existing jobs without a deadline also delegate the decision to PostgreSQL.
 	job := &river.Job[biz.CheckPayArgs]{
 		JobRow: &rivertype.JobRow{Attempt: 1},
 		Args:   biz.CheckPayArgs{PaymentID: 8, Provider: "wechat", NotificationID: 17, Trigger: "prepay", MaxPolls: 1, PollIntervalSeconds: 10},
@@ -298,10 +302,7 @@ func TestCheckPayWorker_ExhaustionResolvesMissingDeadlineFromOrder(t *testing.T)
 	method := biz.PaymentMethod{Provider: "alipay", Product: "wap"}
 	payment := &biz.PaymentDO{ID: 8, Status: biz.PaymentStatusPending, Method: method.String(), OutTradeNo: "pay_8"}
 	gateway := &workerGateway{result: &biz.PaymentQueryResult{Method: method, OutTradeNo: "pay_8", TradeState: biz.TradeStateNotPay}}
-	// Callback- and admin-triggered jobs enqueue without an embedded
-	// deadline; the worker resolves the order window instead of closing
-	// early on poll exhaustion.
-	repo := &workerRepo{payment: payment, orderExpiry: time.Now().Add(25 * time.Minute)}
+	repo := &workerRepo{payment: payment, closePendingErr: &biz.PayCloseTooEarly{RetryAfter: 26 * time.Minute}}
 	worker := NewCheckPayWorker(gateway, repo, log.DefaultLogger)
 	worker.recordOutput = func(context.Context, pollOutput) error { return nil }
 	job := &river.Job[biz.CheckPayArgs]{
@@ -311,15 +312,15 @@ func TestCheckPayWorker_ExhaustionResolvesMissingDeadlineFromOrder(t *testing.T)
 	err := worker.Work(context.Background(), job)
 	var snooze *river.JobSnoozeError
 	require.True(t, errors.As(err, &snooze))
-	require.InDelta(t, float64(26*time.Minute), float64(snooze.Duration), float64(30*time.Second))
-	require.Zero(t, repo.closePendingCalls)
+	require.Equal(t, 26*time.Minute, snooze.Duration)
+	require.Equal(t, 1, repo.closePendingCalls)
 }
 
 func TestCheckPayWorker_ExhaustionWithResolvedExpiredOrderCloses(t *testing.T) {
 	method := biz.PaymentMethod{Provider: "alipay", Product: "wap"}
 	payment := &biz.PaymentDO{ID: 8, Status: biz.PaymentStatusPending, Method: method.String(), OutTradeNo: "pay_8"}
 	gateway := &workerGateway{result: &biz.PaymentQueryResult{Method: method, OutTradeNo: "pay_8", TradeState: biz.TradeStateNotPay}}
-	repo := &workerRepo{payment: payment, orderExpiry: time.Now().Add(-2 * biz.PaymentExpirySafetyMargin)}
+	repo := &workerRepo{payment: payment}
 	worker := NewCheckPayWorker(gateway, repo, log.DefaultLogger)
 	worker.recordOutput = func(context.Context, pollOutput) error { return nil }
 	job := &river.Job[biz.CheckPayArgs]{
@@ -334,7 +335,7 @@ func TestCheckPayWorker_ExhaustionExpiryLookupErrorRetries(t *testing.T) {
 	method := biz.PaymentMethod{Provider: "alipay", Product: "wap"}
 	payment := &biz.PaymentDO{ID: 8, Status: biz.PaymentStatusPending, Method: method.String(), OutTradeNo: "pay_8"}
 	gateway := &workerGateway{result: &biz.PaymentQueryResult{Method: method, OutTradeNo: "pay_8", TradeState: biz.TradeStateNotPay}}
-	repo := &workerRepo{payment: payment, orderExpiryErr: fmt.Errorf("db unavailable")}
+	repo := &workerRepo{payment: payment, closePendingErr: fmt.Errorf("db unavailable")}
 	worker := NewCheckPayWorker(gateway, repo, log.DefaultLogger)
 	worker.recordOutput = func(context.Context, pollOutput) error { return nil }
 	job := &river.Job[biz.CheckPayArgs]{
@@ -342,7 +343,7 @@ func TestCheckPayWorker_ExhaustionExpiryLookupErrorRetries(t *testing.T) {
 		Args:   biz.CheckPayArgs{PaymentID: 8, Provider: "alipay", NotificationID: 17, Trigger: "callback", MaxPolls: 1, PollIntervalSeconds: 10},
 	}
 	require.Error(t, worker.Work(context.Background(), job))
-	require.Zero(t, repo.closePendingCalls)
+	require.Equal(t, 1, repo.closePendingCalls)
 }
 
 func TestClosePayWorker_AppliesAuthoritativeTerminalState(t *testing.T) {
@@ -526,15 +527,16 @@ func TestClosePayWorker_RequeriesPaymentThatWinsCloseRace(t *testing.T) {
 }
 
 func TestClosePayWorker_UnopenedAlipayRequiresExpiredSignedParameters(t *testing.T) {
+	dbNow := time.Now().Add(-time.Hour) // worker is an hour ahead of PostgreSQL
 	for _, product := range []string{"app", "wap"} {
 		for _, tc := range []struct {
 			name           string
 			deadline       time.Time
 			closed, snooze bool
 		}{
-			{"still payable", time.Now().Add(time.Hour), false, true},
-			{"inside safety margin", time.Now().Add(-time.Second), false, true},
-			{"expired safely", time.Now().Add(-2 * biz.PaymentExpirySafetyMargin), true, false},
+			{"still payable", dbNow.Add(10 * time.Minute), false, true},
+			{"inside safety margin", dbNow.Add(-time.Second), false, true},
+			{"expired safely", dbNow.Add(-2 * biz.PaymentExpirySafetyMargin), true, false},
 			{"legacy unbounded", time.Time{}, false, false},
 		} {
 			t.Run(product+"/"+tc.name, func(t *testing.T) {
@@ -542,12 +544,14 @@ func TestClosePayWorker_UnopenedAlipayRequiresExpiredSignedParameters(t *testing
 				require.NoError(t, err)
 				payment := &biz.PaymentDO{ID: 8, Method: "alipay:" + product, OutTradeNo: "pay_8", Amount: 100, Currency: "CNY", PrepayAttempts: 1,
 					Action: biz.PaymentAction{Type: biz.PaymentActionInvoke, Payload: payload}}
-				repo := &workerRepo{payment: payment}
+				repo := &workerRepo{payment: payment, databaseTime: dbNow}
 				gateway := &workerGateway{err: biz.ErrProviderOrderNotExist}
 				err = NewClosePayWorker(gateway, repo).Work(context.Background(), &river.Job[biz.ClosePayArgs]{JobRow: &rivertype.JobRow{Attempt: 1}, Args: biz.ClosePayArgs{PaymentID: 8, Provider: "alipay"}})
+				require.Equal(t, 1, gateway.queries)
 				if tc.snooze {
 					var snooze *river.JobSnoozeError
-					require.True(t, errors.As(err, &snooze))
+					require.ErrorAs(t, err, &snooze)
+					require.Equal(t, tc.deadline.Add(biz.PaymentExpirySafetyMargin).Sub(dbNow), snooze.Duration)
 					require.Nil(t, repo.reconciled)
 				} else {
 					require.NoError(t, err)
@@ -557,10 +561,41 @@ func TestClosePayWorker_UnopenedAlipayRequiresExpiredSignedParameters(t *testing
 				}
 				require.Equal(t, tc.closed, repo.applied)
 				if tc.closed {
+					require.Equal(t, dbNow, repo.appliedArgs.ConfirmSignedAbsentAt)
 					require.Equal(t, biz.TradeStateClosed, repo.appliedResult.TradeState)
 				}
 			})
 		}
+	}
+}
+
+func TestClosePayWorker_HandlesExistingTradeBeforeSignedDeadline(t *testing.T) {
+	now := time.Now()
+	method := biz.PaymentMethod{Provider: "alipay", Product: "wap"}
+	payload, err := json.Marshal(biz.SignedPaymentPayload{Payload: "signed_parameters", ExpiresAt: now.Add(25 * time.Minute), ProviderAccount: "account_1"})
+	require.NoError(t, err)
+	for _, state := range []biz.TradeState{biz.TradeStateSuccess, biz.TradeStateNotPay} {
+		t.Run(string(state), func(t *testing.T) {
+			payment := &biz.PaymentDO{ID: 8, Status: biz.PaymentStatusClosePending, Method: method.String(), OutTradeNo: "pay_8",
+				Action: biz.PaymentAction{Type: biz.PaymentActionRedirect, Payload: payload}}
+			repo := &workerRepo{payment: payment, databaseTime: now}
+			gateway := &workerGateway{result: &biz.PaymentQueryResult{Method: method, OutTradeNo: payment.OutTradeNo, TradeState: state}}
+			job := &river.Job[biz.ClosePayArgs]{JobRow: &rivertype.JobRow{Attempt: 1}, Args: biz.ClosePayArgs{
+				PaymentID: payment.ID, Provider: method.Provider, Reason: biz.PaymentTriggerAPIClose}}
+			require.NoError(t, NewClosePayWorker(gateway, repo).Work(context.Background(), job))
+			require.Equal(t, 1, gateway.queries)
+			require.Equal(t, "account_1", gateway.query.ExpectedProviderAccount)
+			require.NotNil(t, repo.appliedResult)
+			want := state
+			if state == biz.TradeStateNotPay {
+				require.Equal(t, 1, gateway.closes)
+				want = biz.TradeStateClosed
+			} else {
+				require.Zero(t, gateway.closes)
+			}
+			require.Equal(t, want, repo.appliedResult.TradeState)
+			require.True(t, repo.appliedArgs.ConfirmSignedAbsentAt.IsZero())
+		})
 	}
 }
 
@@ -601,12 +636,13 @@ func TestClosePayWorker_FailedLocalSigningPrepayProvablyNeverDispatched(t *testi
 // A lease held while the close job runs means a prepay could still be signing;
 // wait for it to finish or expire instead of requiring manual reconciliation.
 func TestClosePayWorker_HeldPrepaySnoozes(t *testing.T) {
-	lease := time.Now().Add(30 * time.Second)
+	now := time.Now()
+	lease := now.Add(30 * time.Second)
 	payment := &biz.PaymentDO{
 		ID: 8, Status: biz.PaymentStatusClosePending, Method: "alipay:app",
 		OutTradeNo: "pay_8", PrepayAttempts: 1, PrepayLeaseUntil: &lease,
 	}
-	repo := &workerRepo{payment: payment}
+	repo := &workerRepo{payment: payment, databaseTime: now}
 	err := NewClosePayWorker(&workerGateway{err: biz.ErrProviderOrderNotExist}, repo).
 		Work(context.Background(), &river.Job[biz.ClosePayArgs]{JobRow: &rivertype.JobRow{Attempt: 1}, Args: biz.ClosePayArgs{PaymentID: 8, Provider: "alipay"}})
 	var snooze *river.JobSnoozeError
@@ -658,7 +694,7 @@ func TestClosePayWorker_ExpiredLeaseIsSafeOnlyForLocalSigning(t *testing.T) {
 	for _, method := range []string{"alipay:app", "alipay:wap", "wechat:native"} {
 		t.Run(method, func(t *testing.T) {
 			lease := time.Now().Add(-time.Minute)
-			repo := &workerRepo{payment: &biz.PaymentDO{ID: 8, Status: biz.PaymentStatusClosePending, Method: method, OutTradeNo: "pay_8", PrepayAttempts: 1, PrepayLeaseToken: "late-signer", PrepayLeaseUntil: &lease}}
+			repo := &workerRepo{databaseTime: time.Now(), payment: &biz.PaymentDO{ID: 8, Status: biz.PaymentStatusClosePending, Method: method, OutTradeNo: "pay_8", PrepayAttempts: 1, PrepayLeaseToken: "late-signer", PrepayLeaseUntil: &lease}}
 			parsed, err := biz.ParsePaymentMethod(method)
 			require.NoError(t, err)
 			err = NewClosePayWorker(&workerGateway{err: biz.ErrProviderOrderNotExist}, repo).Work(context.Background(), &river.Job[biz.ClosePayArgs]{JobRow: &rivertype.JobRow{Attempt: 1}, Args: biz.ClosePayArgs{PaymentID: 8, Provider: parsed.Provider}})

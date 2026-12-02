@@ -74,25 +74,37 @@ func TestResourceLimitsAndSampling(t *testing.T) {
 		Environment  map[string]string `yaml:"environment"`
 		Command      any               `yaml:"command"`
 		Volumes      []string          `yaml:"volumes"`
+		Ports        []string          `yaml:"ports"`
 		Restart      string            `yaml:"restart"`
 	}
 
-	redisConfig, err := os.ReadFile("redis.conf")
-	require.NoError(t, err)
-	redisSettings := make(map[string]string)
-	for _, line := range strings.Split(string(redisConfig), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
-			continue
+	readRedisSettings := func(path string) map[string]string {
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		settings := make(map[string]string)
+		for _, line := range strings.Split(string(raw), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
+				continue
+			}
+			require.Len(t, fields, 2, "unexpected Redis directive: %q", line)
+			settings[fields[0]] = fields[1]
 		}
-		require.Len(t, fields, 2, "unexpected Redis directive: %q", line)
-		redisSettings[fields[0]] = fields[1]
+		return settings
 	}
+	redisSettings := readRedisSettings("redis.conf")
 	redisBudget, err := sizeToMB(redisSettings["maxmemory"])
 	require.NoError(t, err)
 	require.Positive(t, redisBudget, "Redis must have an internal memory budget")
 	require.Equal(t, "noeviction", redisSettings["maxmemory-policy"],
 		"Redis must not evict sessions, refresh replay markers or limiter state")
+	cacheSettings := readRedisSettings("redis-cache.conf")
+	cacheBudget, err := sizeToMB(cacheSettings["maxmemory"])
+	require.NoError(t, err)
+	require.Positive(t, cacheBudget)
+	require.Equal(t, "volatile-lru", cacheSettings["maxmemory-policy"], "generation counters must not be evicted")
+	require.Equal(t, `""`, cacheSettings["save"])
+	require.Equal(t, "no", cacheSettings["appendonly"])
 
 	for _, file := range []string{"../docker-compose.yml", "../docker-compose.dev.yml"} {
 		t.Run(file, func(t *testing.T) {
@@ -133,7 +145,23 @@ func TestResourceLimitsAndSampling(t *testing.T) {
 			require.LessOrEqual(t, redisBudget, redisLimit*0.5,
 				"Redis must reserve headroom for allocator, buffers and persistence overhead")
 
+			cache := compose.Services["redis-cache"]
+			require.Contains(t, cache.Volumes, "./deploy/redis-cache.conf:/usr/local/etc/redis/cache.conf:ro")
+			require.Contains(t, fmt.Sprint(cache.Command), "/usr/local/etc/redis/cache.conf")
+			require.Empty(t, cache.Ports, "the disposable cache stays on the compose network")
+			cacheLimit, err := sizeToMB(cache.MemLimit)
+			require.NoError(t, err)
+			require.LessOrEqual(t, cacheBudget, cacheLimit*0.5)
+
 			mall := compose.Services["mall"]
+			require.Equal(t, "redis-cache:6379", mall.Environment["CACHE_REDIS_ADDR"])
+			if file == "../docker-compose.dev.yml" {
+				password := mall.Environment["CACHE_REDIS_PASSWORD"]
+				const prefix = "${CACHE_REDIS_PASSWORD:-"
+				require.True(t, strings.HasPrefix(password, prefix) && strings.HasSuffix(password, "}"))
+				require.NotEmpty(t, strings.TrimSuffix(strings.TrimPrefix(password, prefix), "}"), "protected mode needs a nonempty development default")
+				require.Equal(t, []any{"redis-server", "/usr/local/etc/redis/cache.conf", "--requirepass", password}, cache.Command)
+			}
 			require.Equal(t, "parentbased_traceidratio", mall.Environment["OTEL_TRACES_SAMPLER"],
 				"mall must head-sample traces; all-in-one Jaeger keeps them in memory")
 			arg := mall.Environment["OTEL_TRACES_SAMPLER_ARG"]

@@ -21,7 +21,7 @@ func TestCategoryDeletionMapsConcurrentChildForeignKeyConflict(t *testing.T) {
 	d := newTestData(t, q, miniredis.RunT(t))
 	repo := NewCategoryRepo(d, log.DefaultLogger)
 	require.ErrorIs(t, repo.DeleteCategory(context.Background(), 3), biz.ErrCategoryHasChildren)
-	require.Zero(t, d.rdb.Exists(context.Background(), categoryGenerationKey(3), categoryListGenerationKey).Val())
+	require.Zero(t, d.rdb.Exists(context.Background(), cacheGenerationStorageKey(categoryGenerationKey(3)), categoryListGenerationKey).Val())
 }
 
 func TestCategoryDeletionPreservesUnknownDatabaseErrors(t *testing.T) {

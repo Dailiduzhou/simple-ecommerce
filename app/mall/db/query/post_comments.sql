@@ -5,9 +5,21 @@ WHERE post_id = $1
   AND id = $2;
 
 -- name: CreateComment :one
-INSERT INTO post_comments (post_id, author_id, root_comment_id, reply_to_comment_id, content)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING *;
+WITH c AS (
+  INSERT INTO post_comments (post_id, author_id, root_comment_id, reply_to_comment_id, content)
+  VALUES ($1, $2, $3, $4, $5)
+  RETURNING *
+)
+SELECT
+  c.*,
+  COALESCE(u.nickname, '已注销')::text AS nickname,
+  (target.deleted_at IS NOT NULL)::boolean AS target_deleted,
+  CASE WHEN target.deleted_at IS NULL THEN COALESCE(target.author_id, 0) ELSE 0 END::bigint AS target_author_id,
+  CASE WHEN target.deleted_at IS NULL THEN COALESCE(tu.nickname, '已注销') ELSE '' END::text AS target_nickname
+FROM c
+LEFT JOIN users u ON u.id = c.author_id
+LEFT JOIN post_comments target ON target.post_id = c.post_id AND target.id = c.reply_to_comment_id
+LEFT JOIN users tu ON tu.id = target.author_id;
 
 -- name: DeleteComment :execrows
 UPDATE post_comments

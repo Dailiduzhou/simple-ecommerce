@@ -27,28 +27,12 @@ func (r *authorizedOrderReadRepo) GetOrderByUser(_ context.Context, _ int64, use
 	}
 	return r.order, nil
 }
-func (r *authorizedOrderReadRepo) ListOrdersByUser(context.Context, int64, int32, int32) ([]Order, error) {
+func (r *authorizedOrderReadRepo) ListOrderPage(_ context.Context, req ListOrdersReq) ([]Order, int64, error) {
 	r.reads++
-	return []Order{r.order}, nil
-}
-func (r *authorizedOrderReadRepo) ListOngoingOrdersByUser(context.Context, int64, int32, int32) ([]Order, error) {
-	r.reads++
-	return []Order{r.order}, nil
-}
-func (r *authorizedOrderReadRepo) ListOrdersByMerchant(context.Context, int64, bool, int32, int32) ([]Order, error) {
-	r.reads++
-	return []Order{r.order}, nil
-}
-func (r *authorizedOrderReadRepo) CountOrdersByMerchant(context.Context, int64, bool) (int64, error) {
-	return 1, nil
-}
-func (r *authorizedOrderReadRepo) ListAllOrders(context.Context, bool, int32, int32) ([]Order, error) {
-	r.reads++
-	r.adminReads++
-	return []Order{r.order}, nil
-}
-func (r *authorizedOrderReadRepo) CountAllOrders(context.Context, bool) (int64, error) {
-	return 1, nil
+	if req.UserID == 0 && req.MerchantID == 0 {
+		r.adminReads++
+	}
+	return []Order{r.order}, 1, nil
 }
 
 func TestOrderUsecase_ReadAuthorizationAndShippingSnapshot(t *testing.T) {

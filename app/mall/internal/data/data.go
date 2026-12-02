@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	dbmigrations "github.com/Dailiduzhou/simple-ecommerce/app/mall/db"
@@ -103,22 +104,33 @@ type (
 // Data .
 type Data struct {
 	pool *pgxpool.Pool
-	rdb  *redis.Client
+	rdb  *redis.Client // Dedicated projection cache, never used for auth or rate limits.
 	q    db.Querier
 	sg   *singleflight.Group
 }
 
 // NewData .
-func NewData(c *conf.Data, pool *pgxpool.Pool, rdb *redis.Client) (*Data, func(), error) {
+func NewData(c *conf.Data, pool *pgxpool.Pool, sessionRedis *redis.Client) (*Data, func(), error) {
+	var cacheRedis *redis.Client
+	if cfg := c.GetCacheRedis(); cfg.GetAddr() != "" {
+		options := redisOptions(cfg)
+		options.OnConnect = func(ctx context.Context, cacheConn *redis.Conn) error {
+			return verifyCacheRedisInstance(ctx, cacheConn, sessionRedis)
+		}
+		cacheRedis = redis.NewClient(options)
+	}
 	cleanup := func() {
-		rdb.Close()
-		pool.Close()
-
+		if cacheRedis != nil {
+			_ = cacheRedis.Close()
+		}
+		if sessionRedis != nil {
+			_ = sessionRedis.Close()
+		}
 		log.Info("closing the data resources")
 	}
 	return &Data{
 		pool: pool,
-		rdb:  rdb,
+		rdb:  cacheRedis,
 		q:    db.New(pool),
 		sg:   &singleflight.Group{},
 	}, cleanup, nil
@@ -128,27 +140,63 @@ func NewRedisClient(c *conf.Data) (*redis.Client, error) {
 	if c == nil || c.Redis == nil || c.Redis.Addr == "" {
 		return nil, fmt.Errorf("redis address is required")
 	}
-	network := c.Redis.Network
-	if network == "" {
-		network = "tcp"
-	}
-	rdb := redis.NewClient(&redis.Options{
-		ContextTimeoutEnabled: true,
-		Network:               network,
-		Addr:                  c.Redis.Addr,
-		Password:              c.Redis.Password,
-		DB:                    int(c.Redis.Db),
-		DialTimeout:           durationOrDefault(c.Redis.DialTimeout, 5*time.Second),
-		ReadTimeout:           durationOrDefault(c.Redis.ReadTimeout, time.Second),
-		WriteTimeout:          durationOrDefault(c.Redis.WriteTimeout, time.Second),
-	})
-
+	rdb := redis.NewClient(redisOptions(c.Redis))
 	if err := rdb.Ping(context.Background()).Err(); err != nil {
 		rdb.Close()
 		return nil, fmt.Errorf("ping redis: %w", err)
 	}
-
 	return rdb, nil
+}
+
+func redisOptions(c *conf.Data_Redis) *redis.Options {
+	network := c.Network
+	if network == "" {
+		network = "tcp"
+	}
+	return &redis.Options{
+		ContextTimeoutEnabled: true,
+		Network:               network,
+		Addr:                  c.Addr,
+		Password:              c.Password,
+		DB:                    int(c.Db),
+		DialTimeout:           durationOrDefault(c.DialTimeout, 5*time.Second),
+		ReadTimeout:           durationOrDefault(c.ReadTimeout, time.Second),
+		WriteTimeout:          durationOrDefault(c.WriteTimeout, time.Second),
+	}
+}
+
+// Check the actual cache connection on first use and after reconnects. A
+// failed handshake leaves projections on PostgreSQL until Redis can be verified.
+func verifyCacheRedisInstance(ctx context.Context, cacheConn *redis.Conn, sessionRedis *redis.Client) error {
+	if sessionRedis == nil {
+		return fmt.Errorf("session Redis is required to verify cache isolation")
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	cacheID, err := redisRunID(cacheConn.Info(ctx, "server").Result())
+	if err != nil {
+		return fmt.Errorf("verify cache Redis instance: %w", err)
+	}
+	sessionID, err := redisRunID(sessionRedis.Info(ctx, "server").Result())
+	if err != nil {
+		return fmt.Errorf("verify session Redis instance: %w", err)
+	}
+	if cacheID == sessionID {
+		return fmt.Errorf("cache Redis must use a separate instance from session Redis")
+	}
+	return nil
+}
+
+func redisRunID(info string, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.SplitSeq(info, "\n") {
+		if value, ok := strings.CutPrefix(line, "run_id:"); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value), nil
+		}
+	}
+	return "", fmt.Errorf("Redis INFO server is missing run_id")
 }
 
 func durationOrDefault(value *durationpb.Duration, fallback time.Duration) time.Duration {
@@ -300,7 +348,10 @@ func NewAlipayClient(c *conf.Payment) (*alipayv3.ClientV3, error) {
 		return nil, fmt.Errorf("alipay configuration is missing")
 	}
 
-	client, err := alipayv3.NewClientV3(aliConf.AppId, aliConf.PrivateKey, aliConf.IsProduction)
+	if aliConf.IsProduction {
+		return nil, fmt.Errorf("alipay payment only supports sandbox mode")
+	}
+	client, err := alipayv3.NewClientV3(aliConf.AppId, aliConf.PrivateKey, false)
 	if err != nil {
 		return nil, err
 	}

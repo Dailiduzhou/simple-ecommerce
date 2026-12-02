@@ -20,8 +20,8 @@ func TestProductListInvalidationUsesGlobalAndCategoryGenerations(t *testing.T) {
 	repo := NewProductRepo(d, nil, log.DefaultLogger)
 	repo.invalidateProductLists(context.Background(), 7, 8, 7)
 	require.Equal(t, "1", d.rdb.Get(context.Background(), "product:list:gen").Val())
-	require.Equal(t, "1", d.rdb.Get(context.Background(), "product:category:7:gen").Val())
-	require.Equal(t, "1", d.rdb.Get(context.Background(), "product:category:8:gen").Val())
+	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey("product:category:7:gen")).Val())
+	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey("product:category:8:gen")).Val())
 }
 
 func TestProductStockInvalidationSurvivesRequestCancellation(t *testing.T) {
@@ -38,7 +38,7 @@ func TestProductStockInvalidationSurvivesRequestCancellation(t *testing.T) {
 	})
 	invalidateProductCachesForOrder(ctx, d, log.NewHelper(log.DefaultLogger), 10)
 	for _, key := range []string{"product:42:gen", "product:list:gen", "product:category:7:gen"} {
-		value, err := mr.Get(key)
+		value, err := mr.Get(cacheGenerationStorageKey(key))
 		require.NoError(t, err)
 		require.Equal(t, "1", value)
 	}
@@ -55,12 +55,12 @@ func TestProductDetailGenerationOnlyChangesAfterCommit(t *testing.T) {
 			q.EXPECT().GetProduct(gomock.Any(), int64(42)).Return(db.Product{ID: 42, CategoryID: 7}, nil)
 			q.EXPECT().UpdateProductStatus(gomock.Any(), db.UpdateProductStatusParams{ID: 42, Status: 1}).Return(db.Product{}, nil)
 			require.NoError(t, NewProductRepo(d, nil, log.DefaultLogger).UpdateProductStatus(ctx, 42, 1))
-			require.False(t, mr.Exists("product:42:gen"))
+			require.False(t, mr.Exists(cacheGenerationStorageKey("product:42:gen")))
 			if commit {
 				for _, fn := range state.afterCommit {
 					fn()
 				}
-				value, e := mr.Get("product:42:gen")
+				value, e := mr.Get(cacheGenerationStorageKey("product:42:gen"))
 				require.NoError(t, e)
 				require.Equal(t, "1", value)
 			}

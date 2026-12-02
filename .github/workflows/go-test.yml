@@ -45,10 +45,18 @@ jobs:
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s --health-timeout 3s --health-retries 20
+      redis_cache:
+        image: redis:7-alpine
+        ports: ["16379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
     env:
+      TZ: UTC
       ECOMMERCE_INTEGRATION_EXCLUSIVE: "true"
       ECOMMERCE_INTEGRATION_POSTGRES_URL: postgres://integration:integration-only@127.0.0.1:5432/ecommerce_integration?sslmode=disable
       ECOMMERCE_INTEGRATION_REDIS_ADDR: 127.0.0.1:6379
+      ECOMMERCE_INTEGRATION_CACHE_REDIS_ADDR: 127.0.0.1:16379
       ECOMMERCE_INTEGRATION_S3_ENDPOINT: 127.0.0.1:19000
       ECOMMERCE_INTEGRATION_S3_BUCKET: ecommerce-integration
       # Ephemeral local CI credentials, never production credentials.
@@ -86,6 +94,11 @@ jobs:
           echo 'MinIO did not become ready' >&2
           docker logs ecommerce-integration-minio
           exit 1
+      - name: Bound the isolated projection cache
+        env:
+          CACHE_REDIS_CONTAINER_ID: ${{ job.services.redis_cache.id }}
+        run: |
+          docker exec "$CACHE_REDIS_CONTAINER_ID" redis-cli CONFIG SET maxmemory 2mb maxmemory-policy volatile-lru save ""
       - name: Required real integration tests (no missing-env skips)
         run: bash .github/scripts/integration-test.sh
       - name: Remove job-owned MinIO

@@ -97,10 +97,12 @@ func newCorrectnessFixture(t *testing.T) *correctnessFixture {
 
 	data, closeData, err := NewData(nil, pool, rdb)
 	require.NoError(t, err)
+	data.rdb = rdb // This fixture exercises projections on an isolated test Redis.
+	t.Cleanup(pool.Close)
 	t.Cleanup(closeData)
 	t.Cleanup(func() { _ = rdb.FlushDB(ctx).Err() })
 
-	handler := NewPaymentRiverErrorHandler(pool, rdb, log.DefaultLogger)
+	handler := NewPaymentRiverErrorHandler(pool, data, log.DefaultLogger)
 	workers := river.NewWorkers()
 	river.AddWorker(workers, integrationCheckPayWorker{})
 	river.AddWorker(workers, integrationClosePayWorker{})
@@ -454,7 +456,7 @@ func TestCorrectnessIntegration(t *testing.T) {
 			redisKey("order", "user", "ongoing", f.userID, "gen"),
 		}
 		for _, key := range keys {
-			require.NoError(t, f.rdb.Set(f.ctx, key, 7, 0).Err())
+			require.NoError(t, f.rdb.Set(f.ctx, cacheGenerationStorageKey(key), 7, 0).Err())
 		}
 		mq := NewPaymentMQRepo(f.riverClient, log.DefaultLogger)
 		repo := NewOrderRepoWithJobs(f.data, f.tx, mq, integrationAuthConfig(), log.DefaultLogger)
@@ -469,7 +471,7 @@ func TestCorrectnessIntegration(t *testing.T) {
 		require.Equal(t, int64(12345), order.Items[0].UnitPrice)
 		require.Equal(t, f.prefix, order.Items[0].ProductName)
 		for _, key := range keys {
-			require.Equal(t, "8", f.rdb.Get(f.ctx, key).Val(), key)
+			require.Equal(t, "8", f.rdb.Get(f.ctx, cacheGenerationStorageKey(key)).Val(), key)
 		}
 		var stock int32
 		require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT stock FROM products WHERE id = $1`, f.productID).Scan(&stock))
@@ -525,10 +527,18 @@ func TestCorrectnessIntegration(t *testing.T) {
 		require.NoError(t, err)
 		payment, err := q.GetPayment(f.ctx, paymentID)
 		require.NoError(t, err)
-		cacheKeys := append(paymentCacheKeysFor(payment, cacheGeneration(f.ctx, f.rdb, log.NewHelper(log.DefaultLogger), redisKey("payment", payment.ID, "gen"))), redisKey("order", orderID))
-		for _, key := range cacheKeys {
-			require.NoError(t, f.rdb.Set(f.ctx, key, `{"Status":"pending"}`, time.Hour).Err())
+		paymentRepo := NewPaymentRepo(f.data, f.tx, log.DefaultLogger)
+		cached, err := paymentRepo.GetPayment(f.ctx, paymentID)
+		require.NoError(t, err)
+		require.Equal(t, biz.ReconciliationStatusNone, cached.ReconciliationStatus)
+		logger := log.NewHelper(log.DefaultLogger)
+		priorVersions := make(map[string]cacheVersion)
+		for _, key := range paymentGenerationKeys(payment) {
+			version := cacheGeneration(f.ctx, f.rdb, logger, key)
+			require.NotEmpty(t, version.epoch)
+			priorVersions[key] = version
 		}
+		require.NoError(t, f.rdb.Set(f.ctx, redisKey("order", orderID), `{"Status":"pending"}`, time.Hour).Err())
 		encoded, err := json.Marshal(biz.CheckPayArgs{PaymentID: paymentID, Provider: f.provider, NotificationID: notification.ID})
 		require.NoError(t, err)
 		job := &rivertype.JobRow{ID: paymentID + 1_000_000_000, Kind: biz.CheckPayJobKind, Attempt: 8, MaxAttempts: 8, EncodedArgs: encoded}
@@ -546,12 +556,11 @@ func TestCorrectnessIntegration(t *testing.T) {
 		require.Equal(t, biz.PaymentNotificationStatusFailed, storedNotification.Status)
 		require.Equal(t, "provider timeout", storedNotification.LastError.String)
 		require.Equal(t, int64(0), f.rdb.Exists(f.ctx, redisKey("order", orderID)).Val())
-		for _, key := range paymentGenerationKeys(payment) {
-			value, err := f.rdb.Get(f.ctx, key).Int64()
-			require.NoError(t, err)
-			require.Equal(t, int64(1), value)
+		for key, priorVersion := range priorVersions {
+			priorVersion.generation++
+			require.Equal(t, priorVersion, cacheGeneration(f.ctx, f.rdb, logger, key))
 		}
-		refreshed, err := NewPaymentRepo(f.data, f.tx, log.DefaultLogger).GetPayment(f.ctx, paymentID)
+		refreshed, err := paymentRepo.GetPayment(f.ctx, paymentID)
 		require.NoError(t, err)
 		require.Equal(t, biz.ReconciliationStatusRequired, refreshed.ReconciliationStatus)
 	})

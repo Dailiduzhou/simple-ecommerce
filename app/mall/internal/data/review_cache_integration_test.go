@@ -14,6 +14,33 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCachelessWorkerLeavesInvalidationsForCachedPeersIntegration(t *testing.T) {
+	f := newCorrectnessFixture(t)
+	_, err := f.pool.Exec(f.ctx, `DELETE FROM cache_invalidations`)
+	require.NoError(t, err)
+	products := NewProductRepo(f.data, f.tx, log.DefaultLogger)
+	original, err := products.GetProduct(f.ctx, f.productID)
+	require.NoError(t, err)
+
+	_, err = f.pool.Exec(f.ctx, `UPDATE products SET stock=stock-1 WHERE id=$1`, f.productID)
+	require.NoError(t, err)
+	databaseOnly := *f.data
+	databaseOnly.rdb = nil
+	count, err := NewCacheInvalidationRepo(&databaseOnly, f.tx, log.DefaultLogger).FlushCacheInvalidations(f.ctx, 1000)
+	require.NoError(t, err)
+	require.Zero(t, count)
+	stale, err := products.GetProduct(f.ctx, f.productID)
+	require.NoError(t, err)
+	require.Equal(t, original.Stock, stale.Stock)
+
+	count, err = NewCacheInvalidationRepo(f.data, f.tx, log.DefaultLogger).FlushCacheInvalidations(f.ctx, 1000)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	fresh, err := products.GetProduct(f.ctx, f.productID)
+	require.NoError(t, err)
+	require.Equal(t, original.Stock-1, fresh.Stock)
+}
+
 func TestReviewCacheInvalidationRecoveryIntegration(t *testing.T) {
 	f := newCorrectnessFixture(t)
 	orderID, paymentID := fulfillmentOrder(t, f)

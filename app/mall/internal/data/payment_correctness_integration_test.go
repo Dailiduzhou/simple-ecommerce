@@ -12,11 +12,60 @@ import (
 
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/biz"
 	malljob "github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/job"
+	kratoserrors "github.com/go-kratos/kratos/v2/errors"
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAlipayReturnURLValidationPrecedesPaymentCreationAndReuseIntegration(t *testing.T) {
+	f := newCorrectnessFixture(t)
+	adapter, _ := configuredAlipayAdapterForTest(t)
+	gateway := biz.NewPaymentGateway([]biz.PaymentAdapter{adapter})
+	orders := NewOrderRepoWithJobs(f.data, f.tx, NewPaymentMQRepo(f.riverClient, log.DefaultLogger), integrationAuthConfig(), log.DefaultLogger)
+	paymentRepo := NewPaymentRepo(f.data, f.tx, log.DefaultLogger)
+	payments := biz.NewPaymentUsecase(gateway, paymentRepo, nil, orders, nil, f.tx, shippingIDGenerator{f.prefix}, log.DefaultLogger)
+	newOrder := func(suffix string) biz.Order {
+		t.Helper()
+		key := f.prefix + suffix
+		order, err := orders.CreateOrder(f.ctx, biz.CreateOrderArgs{
+			UserID: f.userID, AddressID: f.addressID, Currency: "CNY", OutTradeNo: key,
+			IdempotencyKey: key, RequestHash: key, Items: []biz.OrderItemInput{{ProductID: f.productID, Quantity: 1}},
+		})
+		require.NoError(t, err)
+		return order
+	}
+
+	order := newOrder("_app")
+	args := biz.PrepayForOrderArgs{UserID: f.userID, OrderNo: order.OutTradeNo,
+		Method: biz.PaymentMethod{Provider: "alipay", Product: "wap"}, Extension: map[string]string{"return_url": "https://unlisted.example/orders"}}
+	_, err := payments.PrepayForOrder(f.ctx, args)
+	require.Equal(t, "ALIPAY_RETURN_URL_INVALID", kratoserrors.Reason(err))
+	var count int
+	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT count(*) FROM payments WHERE order_id=$1`, order.ID).Scan(&count))
+	require.Zero(t, count)
+
+	args.Method.Product = "app"
+	args.Extension = nil
+	app, err := payments.PrepayForOrder(f.ctx, args)
+	require.NoError(t, err)
+	require.Equal(t, biz.PaymentActionInvoke, app.Prepay.Action.Type)
+
+	args.OrderNo = newOrder("_wap").OutTradeNo
+	args.Method.Product = "wap"
+	args.Extension = map[string]string{"return_url": "https://merchant.example/orders"}
+	wap, err := payments.PrepayForOrder(f.ctx, args)
+	require.NoError(t, err)
+	args.Extension["return_url"] = "https://unlisted.example/orders"
+	_, err = payments.PrepayForOrder(f.ctx, args)
+	require.Equal(t, "ALIPAY_RETURN_URL_INVALID", kratoserrors.Reason(err))
+	args.Extension["return_url"] = "https://merchant.example/orders"
+	returned, err := payments.PrepayForOrder(f.ctx, args)
+	require.NoError(t, err)
+	require.Equal(t, wap.Payment.ID, returned.Payment.ID)
+	require.Equal(t, wap.Prepay.Action, returned.Prepay.Action)
+}
 
 func TestLastStockIdempotencyIntegration(t *testing.T) {
 	f := newCorrectnessFixture(t)
@@ -178,7 +227,7 @@ func TestCloseRaceAndUnopenedAlipayStockIntegration(t *testing.T) {
 			require.NoError(t, err)
 			_, err = f.pool.Exec(f.ctx, `UPDATE products SET stock=99 WHERE id=$1`, f.productID)
 			require.NoError(t, err)
-			_, err = f.pool.Exec(f.ctx, `UPDATE payments SET pay_channel='alipay:app', prepay_attempts=1, action_type='invoke', action_payload=jsonb_build_object('payload','signed','provider_account','account_1','channel_expires_at',now()-interval '1 hour') WHERE id=$1`, paymentID)
+			_, err = f.pool.Exec(f.ctx, `UPDATE payments SET pay_channel='alipay:app', prepay_attempts=1, action_type='invoke', action_payload=jsonb_build_object('payload','signed','provider_account','account_1','channel_expires_at',clock_timestamp()+interval '10 minutes') WHERE id=$1`, paymentID)
 			require.NoError(t, err)
 			repo := NewPaymentRepo(f.data, f.tx, log.DefaultLogger)
 			payment, err := repo.GetPayment(f.ctx, paymentID)
@@ -186,7 +235,22 @@ func TestCloseRaceAndUnopenedAlipayStockIntegration(t *testing.T) {
 			gateway := &integrationCloseGateway{payment: payment, absent: absent}
 			worker := malljob.NewClosePayWorker(gateway, repo)
 			job := &river.Job[biz.ClosePayArgs]{JobRow: &rivertype.JobRow{Attempt: 1}, Args: biz.ClosePayArgs{PaymentID: paymentID, Provider: "alipay"}}
+			if absent {
+				// Early absence must not release stock; the next attempt must query again.
+				var snooze *river.JobSnoozeError
+				require.ErrorAs(t, worker.Work(f.ctx, job), &snooze)
+				require.Equal(t, 1, gateway.queries)
+				var status string
+				var stock int32
+				require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT status FROM orders WHERE id=$1`, orderID).Scan(&status))
+				require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT stock FROM products WHERE id=$1`, f.productID).Scan(&stock))
+				require.Equal(t, biz.OrderStatusPendingPayment, status)
+				require.EqualValues(t, 99, stock)
+				_, err = f.pool.Exec(f.ctx, `UPDATE payments SET action_payload=jsonb_set(action_payload,'{channel_expires_at}',to_jsonb(clock_timestamp()-interval '2 minutes')) WHERE id=$1`, paymentID)
+				require.NoError(t, err)
+			}
 			require.NoError(t, worker.Work(f.ctx, job))
+			require.Equal(t, 2, gateway.queries, "settlement must use a fresh query, even after snoozing")
 			require.NoError(t, worker.Work(f.ctx, job)) // duplicate job must not restore twice
 			var status string
 			var stock int64

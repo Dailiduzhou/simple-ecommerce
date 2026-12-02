@@ -6,10 +6,8 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/biz"
@@ -17,7 +15,6 @@ import (
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/go-pay/gopay"
 	alipayv3 "github.com/go-pay/gopay/alipay/v3"
-	"github.com/go-pay/gopay/wechat"
 	"github.com/stretchr/testify/require"
 )
 
@@ -62,104 +59,6 @@ func TestValidateProviderResult_AmountOnlyCheckedWhenMoneyMoved(t *testing.T) {
 	})
 }
 
-func signedWechatXML(t *testing.T, fields gopay.BodyMap) string {
-	t.Helper()
-	// The helper may be called repeatedly with the same map after a field is
-	// mutated. Do not let the previous signature participate in re-signing.
-	fields.Remove("sign")
-	fields.Set("sign", wechat.GetReleaseSign("api_key_1", wechat.SignType_MD5, fields))
-	encoded, err := xml.Marshal(fields)
-	require.NoError(t, err)
-	return string(encoded)
-}
-
-func testWechatAdapter(t *testing.T, fields gopay.BodyMap) *WechatPaymentAdapter {
-	t.Helper()
-	return testWechatAdapterXML(t, signedWechatXML(t, fields))
-}
-
-func testWechatAdapterXML(t *testing.T, responseXML string) *WechatPaymentAdapter {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/xml")
-		_, _ = w.Write([]byte(responseXML))
-	}))
-	t.Cleanup(srv.Close)
-	client := wechat.NewClient("app_1", "mch_1", "api_key_1", true)
-	client.BaseURL = srv.URL
-	return &WechatPaymentAdapter{client: client, apiKey: "api_key_1", notifyURL: "https://merchant.example/notify", log: log.NewHelper(log.DefaultLogger)}
-}
-
-func TestWechatQuery_OrderNotExistReturnsSentinel(t *testing.T) {
-	adapter := testWechatAdapter(t, gopay.BodyMap{"return_code": "SUCCESS", "result_code": "FAIL", "err_code": "ORDERNOTEXIST", "appid": "app_1", "mch_id": "mch_1"})
-	_, err := adapter.Query(context.Background(), biz.PaymentQueryRequest{
-		Method: biz.PaymentMethod{Provider: "wechat", Product: "native"}, OutTradeNo: "pay_1",
-	})
-	require.ErrorIs(t, err, biz.ErrProviderOrderNotExist)
-}
-
-func TestWechatQuery_NotPayWithoutTotalFeeSucceeds(t *testing.T) {
-	adapter := testWechatAdapter(t, gopay.BodyMap{"return_code": "SUCCESS", "result_code": "SUCCESS", "appid": "app_1", "mch_id": "mch_1", "out_trade_no": "pay_1", "trade_state": "NOTPAY", "trade_state_desc": "not paid yet"})
-	result, err := adapter.Query(context.Background(), biz.PaymentQueryRequest{
-		Method: biz.PaymentMethod{Provider: "wechat", Product: "native"}, OutTradeNo: "pay_1",
-	})
-	require.NoError(t, err)
-	require.Equal(t, biz.TradeStateNotPay, result.TradeState)
-	require.Zero(t, result.Amount)
-}
-
-func TestWechatQuery_SuccessWithoutTotalFeeFails(t *testing.T) {
-	adapter := testWechatAdapter(t, gopay.BodyMap{"return_code": "SUCCESS", "result_code": "SUCCESS", "appid": "app_1", "mch_id": "mch_1", "out_trade_no": "pay_1", "transaction_id": "tx_1", "trade_state": "SUCCESS"})
-	_, err := adapter.Query(context.Background(), biz.PaymentQueryRequest{
-		Method: biz.PaymentMethod{Provider: "wechat", Product: "native"}, OutTradeNo: "pay_1",
-	})
-	require.Error(t, err)
-	require.NotErrorIs(t, err, biz.ErrProviderOrderNotExist)
-}
-
-func TestWechatQuery_RejectsInvalidSignatureAndMerchant(t *testing.T) {
-	t.Run("invalid signature", func(t *testing.T) {
-		fields := gopay.BodyMap{"return_code": "SUCCESS", "result_code": "SUCCESS", "appid": "app_1", "mch_id": "mch_1", "out_trade_no": "pay_1", "trade_state": "NOTPAY"}
-		fields.Set("sign", "invalid")
-		encoded, marshalErr := xml.Marshal(fields)
-		require.NoError(t, marshalErr)
-		adapter := testWechatAdapterXML(t, string(encoded))
-		_, err := adapter.Query(context.Background(), biz.PaymentQueryRequest{Method: biz.PaymentMethod{Provider: "wechat", Product: "native"}, OutTradeNo: "pay_1"})
-		require.ErrorContains(t, err, "signature")
-	})
-
-	t.Run("other configured merchant", func(t *testing.T) {
-		adapter := testWechatAdapter(t, gopay.BodyMap{"return_code": "SUCCESS", "result_code": "SUCCESS", "appid": "other_app", "mch_id": "mch_1", "out_trade_no": "pay_1", "trade_state": "NOTPAY"})
-		_, err := adapter.Query(context.Background(), biz.PaymentQueryRequest{Method: biz.PaymentMethod{Provider: "wechat", Product: "native"}, OutTradeNo: "pay_1"})
-		require.ErrorContains(t, err, "identity")
-	})
-}
-
-func TestWechatPrepay_RejectsProviderBusinessFailure(t *testing.T) {
-	adapter := testWechatAdapter(t, gopay.BodyMap{"return_code": "SUCCESS", "result_code": "FAIL", "err_code": "INVALID_REQUEST", "appid": "app_1", "mch_id": "mch_1"})
-	_, err := adapter.Prepay(context.Background(), biz.PaymentPrepayRequest{
-		Method: biz.PaymentMethod{Provider: "wechat", Product: "native"}, OutTradeNo: "pay_1",
-		Description: "order", Amount: 100, Currency: "CNY", ClientIP: "127.0.0.1",
-	})
-	require.ErrorContains(t, err, "INVALID_REQUEST")
-}
-
-func TestWechatNotification_VerifiesSignatureMerchantAndCurrency(t *testing.T) {
-	fields := gopay.BodyMap{
-		"return_code": "SUCCESS", "result_code": "SUCCESS", "appid": "app_1", "mch_id": "mch_1",
-		"out_trade_no": "pay_1", "transaction_id": "tx_1", "total_fee": "100", "fee_type": "CNY",
-	}
-	client := wechat.NewClient("app_1", "mch_1", "api_key_1", true)
-	adapter := &WechatPaymentAdapter{client: client, apiKey: "api_key_1", log: log.NewHelper(log.DefaultLogger)}
-	notify, err := adapter.ParseAndVerifyNotification(httptest.NewRequest("POST", "/", strings.NewReader(signedWechatXML(t, fields))))
-	require.NoError(t, err)
-	require.Equal(t, int64(100), notify.Amount)
-
-	fields.Set("appid", "other_app")
-	_, err = adapter.ParseAndVerifyNotification(httptest.NewRequest("POST", "/", strings.NewReader(signedWechatXML(t, fields))))
-	require.ErrorContains(t, err, "merchant identity")
-}
-
 func testAlipayAdapter(t *testing.T, status int, responseJSON string) *AlipayPaymentAdapter {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -172,7 +71,7 @@ func testAlipayAdapter(t *testing.T, status int, responseJSON string) *AlipayPay
 	require.NoError(t, err)
 	// gopay 期望不带 PEM 头尾的单行 base64 私钥,由其自行补齐 PEM 包装。
 	rawKey := base64.StdEncoding.EncodeToString(x509.MarshalPKCS1PrivateKey(key))
-	client, err := alipayv3.NewClientV3("app_1", rawKey, true)
+	client, err := alipayv3.NewClientV3("app_1", rawKey, false)
 	require.NoError(t, err)
 	client.SetProxyHost(srv.URL)
 	return NewAlipayPaymentAdapter(client, log.DefaultLogger)

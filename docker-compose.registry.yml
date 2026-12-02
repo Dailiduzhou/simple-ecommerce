@@ -17,6 +17,9 @@ services:
   redis:
     image: ${DEPENDENCY_REGISTRY:?set DEPENDENCY_REGISTRY to <ACR_REGISTRY>/<ACR_NAMESPACE>}/mirror-redis:7-alpine
 
+  redis-cache:
+    image: ${DEPENDENCY_REGISTRY:?set DEPENDENCY_REGISTRY to <ACR_REGISTRY>/<ACR_NAMESPACE>}/mirror-redis:7-alpine
+
   jaeger:
     image: ${DEPENDENCY_REGISTRY:?set DEPENDENCY_REGISTRY to <ACR_REGISTRY>/<ACR_NAMESPACE>}/mirror-jaeger:1.60
 

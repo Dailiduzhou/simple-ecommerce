@@ -209,19 +209,9 @@ func (r *PaymentRepo) GetPaymentByOutTradeNo(ctx context.Context, outTradeNo str
 	})
 }
 
-// GetOrderExpiry resolves the authoritative payment window for a payment even
-// when the enqueue site could not embed the deadline (callback- and
-// admin-triggered check jobs). A missing order maps to the zero time so the
-// caller falls back to the legacy close-on-exhaustion behavior.
-func (r *PaymentRepo) GetOrderExpiry(ctx context.Context, paymentID int64) (time.Time, error) {
-	ts, err := querierFromContext(ctx, r.data.q).GetOrderExpiryByPaymentID(ctx, paymentID)
-	if err != nil {
-		if stderrors.Is(err, pgx.ErrNoRows) {
-			return time.Time{}, nil
-		}
-		return time.Time{}, err
-	}
-	return ts.Time, nil
+func (r *PaymentRepo) GetDatabaseTime(ctx context.Context) (time.Time, error) {
+	ts, err := r.data.DB(ctx).GetDatabaseTime(ctx)
+	return ts.Time, err
 }
 
 // getPayment reads through the cache using keys versioned by a generation
@@ -229,8 +219,8 @@ func (r *PaymentRepo) GetOrderExpiry(ctx context.Context, paymentID int64) (time
 // row just before a state change can only repopulate keys under the old
 // generation, which no future read will ever consult.
 func (r *PaymentRepo) getPayment(ctx context.Context, generationKey string, keyForGen func(int64) string, load func() (db.Payment, error)) (*biz.PaymentDO, error) {
-	gen := readCacheGeneration(ctx, r.data.rdb, r.log, generationKey)
-	key := generationCacheKey(gen, keyForGen(gen))
+	version := readCacheGeneration(ctx, r.data.rdb, r.log, generationKey)
+	key := generationCacheKey(version, keyForGen(version.generation))
 	return cacheAside(ctx, r.data, r.log, key, r.getCache, r.setCache, func() (*biz.PaymentDO, error) {
 		row, err := load()
 		if stderrors.Is(err, pgx.ErrNoRows) {
@@ -244,46 +234,65 @@ func (r *PaymentRepo) getPayment(ctx context.Context, generationKey string, keyF
 }
 
 func (r *PaymentRepo) MarkPayClosePending(ctx context.Context, args biz.CheckPayArgs) error {
+	return r.markPayClosePending(ctx, args, false)
+}
+
+func (r *PaymentRepo) MarkExpiredPayClosePending(ctx context.Context, args biz.CheckPayArgs) error {
+	return r.markPayClosePending(ctx, args, true)
+}
+
+func (r *PaymentRepo) markPayClosePending(ctx context.Context, args biz.CheckPayArgs, requireExpiry bool) error {
 	var changed db.Payment
 	err := r.tx.InTx(ctx, func(ctx context.Context) error {
 		q := querierFromContext(ctx, nil)
-		if args.ReconciliationVersion != 0 {
-			// Fence the polling-to-close handoff under resolution's lock order.
-			snapshot, err := q.GetPayment(ctx, args.PaymentID)
-			if err != nil {
-				return err
-			}
-			if _, err := q.GetOrderForUpdate(ctx, snapshot.OrderID); err != nil {
-				return err
-			}
-			payments, err := q.ListPaymentsByOrderForUpdate(ctx, snapshot.OrderID)
-			if err != nil {
-				return err
-			}
-			current := false
-			for _, payment := range payments {
-				if payment.ID == args.PaymentID {
-					current = biz.ReconciliationJobCurrent(args.ReconciliationVersion, payment.ReconciliationVersion, payment.ReconciliationStatus)
-					break
-				}
-			}
-			if !current {
-				return nil
+		// The same order-first lock order is used by settlement, prepay and
+		// expiry. Poll-triggered close cannot trust a worker's clock or job args.
+		snapshot, err := q.GetPayment(ctx, args.PaymentID)
+		if err != nil {
+			return err
+		}
+		order, err := q.GetOrderForUpdate(ctx, snapshot.OrderID)
+		if err != nil {
+			return err
+		}
+		payments, err := q.ListPaymentsByOrderForUpdate(ctx, order.ID)
+		if err != nil {
+			return err
+		}
+		var current db.Payment
+		for _, payment := range payments {
+			if payment.ID == args.PaymentID {
+				current = payment
+				break
 			}
 		}
-		row, err := q.MarkPaymentClosePending(ctx, args.PaymentID)
-		if err != nil {
-			if !stderrors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			current, loadErr := q.GetPayment(ctx, args.PaymentID)
-			if loadErr != nil {
-				return loadErr
-			}
-			if current.Status != biz.PaymentStatusClosePending {
+		if current.ID == 0 {
+			return biz.ErrPaymentNotFound
+		}
+		if !biz.ReconciliationJobCurrent(args.ReconciliationVersion, current.ReconciliationVersion, current.ReconciliationStatus) {
+			return nil
+		}
+		if requireExpiry && current.Status != biz.PaymentStatusClosePending {
+			if order.Status != biz.OrderStatusPendingPayment || !order.ExpiresAt.Valid {
 				return biz.ErrPaymentStateConflict
 			}
-			row = current
+			now, err := q.GetDatabaseTime(ctx)
+			if err != nil {
+				return err
+			}
+			if wait := order.ExpiresAt.Time.Add(biz.PaymentExpirySafetyMargin).Sub(now.Time); wait > 0 {
+				return &biz.PayCloseTooEarly{RetryAfter: wait}
+			}
+		}
+		row := current
+		if current.Status != biz.PaymentStatusClosePending {
+			row, err = q.MarkPaymentClosePending(ctx, args.PaymentID)
+			if stderrors.Is(err, pgx.ErrNoRows) {
+				return biz.ErrPaymentStateConflict
+			}
+			if err != nil {
+				return err
+			}
 		}
 		method, err := biz.ParsePaymentMethod(row.PayChannel)
 		if err != nil {

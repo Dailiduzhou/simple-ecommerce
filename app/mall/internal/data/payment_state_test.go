@@ -418,6 +418,9 @@ func TestApplyPayQuery_RechecksUnissuedProofUnderLock(t *testing.T) {
 			q.EXPECT().GetPayment(gomock.Any(), int64(1)).Return(snapshot, nil)
 			q.EXPECT().GetOrderForUpdate(gomock.Any(), int64(2)).Return(db.Order{ID: 2}, nil)
 			q.EXPECT().ListPaymentsByOrderForUpdate(gomock.Any(), int64(2)).Return([]db.Payment{locked}, nil)
+			if locked.PrepayLeaseUntil.Valid {
+				q.EXPECT().GetDatabaseTime(gomock.Any()).Return(pgtype.Timestamptz{Time: time.Now(), Valid: true}, nil)
+			}
 			repo := NewPaymentRepo(nil, testTxManager{q: q}, log.DefaultLogger)
 			err := repo.ApplyPayQuery(context.Background(), biz.CheckPayArgs{PaymentID: 1, ConfirmUnissued: true}, &biz.PaymentQueryResult{TradeState: biz.TradeStateClosed})
 			require.ErrorIs(t, err, biz.ErrPaymentStateConflict)

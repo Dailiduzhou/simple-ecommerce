@@ -24,8 +24,12 @@ type PaymentRiverErrorHandler struct {
 	log  *log.Helper
 }
 
-func NewPaymentRiverErrorHandler(pool *pgxpool.Pool, rdb *redis.Client, logger log.Logger) *PaymentRiverErrorHandler {
-	return &PaymentRiverErrorHandler{pool: pool, rdb: rdb, log: log.NewHelper(logger)}
+func NewPaymentRiverErrorHandler(pool *pgxpool.Pool, data *Data, logger log.Logger) *PaymentRiverErrorHandler {
+	h := &PaymentRiverErrorHandler{pool: pool, log: log.NewHelper(logger)}
+	if data != nil {
+		h.rdb = data.rdb
+	}
+	return h
 }
 
 func (h *PaymentRiverErrorHandler) HandleError(ctx context.Context, job *rivertype.JobRow, workErr error) *river.ErrorHandlerResult {

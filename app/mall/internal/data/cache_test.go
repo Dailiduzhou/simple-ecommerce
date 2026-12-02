@@ -17,6 +17,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// versionedKeyForTest adds the live epoch to a fixture key that already
+// specifies its numeric generation.
+func versionedKeyForTest(t *testing.T, d *Data, key string) string {
+	t.Helper()
+	version := cacheGeneration(t.Context(), d.rdb, log.NewHelper(log.DefaultLogger), "test:gen")
+	require.NotEmpty(t, version.epoch)
+	return generationCacheKey(version, key)
+}
+
 func TestDetailNegativeCachesExpire(t *testing.T) {
 	for _, entity := range []string{"user", "product", "category", "event", "shipping_addr"} {
 		t.Run(entity, func(t *testing.T) {
@@ -72,6 +81,7 @@ func TestDetailNegativeCachesExpire(t *testing.T) {
 			}
 			read()
 			read() // No second database call before TTL expires.
+			key = versionedKeyForTest(t, d, key)
 			encoded, err := mr.Get(key)
 			require.NoError(t, err)
 			require.Equal(t, "null", encoded)
@@ -90,11 +100,12 @@ func TestCacheFallbackAndDatabaseErrors(t *testing.T) {
 			d := newTestData(t, q, mr)
 			r := NewProductRepo(d, nil, log.DefaultLogger)
 			ctx := context.Background()
+			key := versionedKeyForTest(t, d, "product:42:g:0")
 			switch failure {
 			case "invalid_json":
-				require.NoError(t, mr.Set("product:42:g:0", "{broken"))
+				require.NoError(t, mr.Set(key, "{broken"))
 			case "wrong_type":
-				_, err := mr.Lpush("product:42:g:0", "wrong")
+				_, err := mr.Lpush(key, "wrong")
 				require.NoError(t, err)
 			case "unavailable":
 				require.NoError(t, d.rdb.Close())
@@ -113,7 +124,7 @@ func TestCacheFallbackAndDatabaseErrors(t *testing.T) {
 				if failure == "database_error" {
 					require.ErrorIs(t, err, pgx.ErrTxClosed)
 					require.Nil(t, value)
-					require.False(t, mr.Exists("product:42:g:0"))
+					require.False(t, mr.Exists(key))
 				} else {
 					require.NoError(t, err)
 					require.Equal(t, "database", value.Name)
@@ -190,7 +201,8 @@ func TestGenerationFailureNeverReadsOrWritesGenerationZero(t *testing.T) {
 					require.Equal(t, int64(42), row.ID)
 				}
 			}
-			require.NoError(t, mr.Set(genKey, "invalid-generation"))
+			oldKey = versionedKeyForTest(t, d, oldKey)
+			require.NoError(t, mr.Set(cacheGenerationStorageKey(genKey), "invalid-generation"))
 			oldValue := `[{"ID":99}]`
 			if entity == "payment" {
 				oldValue = `{"ID":99}`
@@ -198,7 +210,7 @@ func TestGenerationFailureNeverReadsOrWritesGenerationZero(t *testing.T) {
 			require.NoError(t, mr.Set(oldKey, oldValue))
 			read()
 			read()
-			require.Len(t, mr.Keys(), 2, "disabled cache must not publish a fallback key")
+			require.Len(t, mr.Keys(), 3, "disabled cache must not publish a fallback key")
 			value, err := mr.Get(oldKey)
 			require.NoError(t, err)
 			require.Equal(t, oldValue, value)
@@ -219,9 +231,9 @@ func TestCacheMutationsWaitForCommitAndSnapshotValues(t *testing.T) {
 			var get func(context.Context) (string, error)
 			// Generation-scoped keys: writers advance the generation after commit
 			// instead of overwriting the key an in-flight load is about to fill.
-			oldKey := redisKey(entity, 42, "g", 0)
-			newKey := redisKey(entity, 42, "g", 1)
-			genKey := redisKey(entity, 42, "gen")
+			oldKey := versionedKeyForTest(t, d, redisKey(entity, 42, "g", 0))
+			newKey := versionedKeyForTest(t, d, redisKey(entity, 42, "g", 1))
+			genKey := cacheGenerationStorageKey(redisKey(entity, 42, "gen"))
 			if entity == "user" {
 				r := NewUserRepo(d, log.DefaultLogger)
 				r.setCache(ctx, oldKey, &biz.UserProfile{ID: 42, Nickname: "old"})
@@ -288,14 +300,25 @@ func TestCacheMutationsWaitForCommitAndSnapshotValues(t *testing.T) {
 }
 
 func TestUpdateCannotBeUndoneByInflightLoad(t *testing.T) {
-	// Regression for the single-key cache-aside write-back race: a load that
-	// started before a concurrent update used to publish the pre-update value
-	// after the invalidating delete, resurrecting it for the whole TTL.
+	t.Run("generation advances", func(t *testing.T) { testInflightCategoryUpdate(t, false) })
+	t.Run("cache reset reuses generation", func(t *testing.T) { testInflightCategoryUpdate(t, true) })
+}
+
+func testInflightCategoryUpdate(t *testing.T, reset bool) {
+	// A load that started before a concurrent update must not resurrect
+	// the pre-update value after invalidation, even if the counter was reset.
 	q := mockdb.NewMockQuerier(gomock.NewController(t))
 	mr := miniredis.RunT(t)
 	d := newTestData(t, q, mr)
 	r := NewCategoryRepo(d, log.DefaultLogger)
 	ctx := context.Background()
+	genKey := categoryGenerationKey(42)
+	if reset {
+		bumpCacheGeneration(ctx, d.rdb, r.log, genKey)
+	}
+	oldVersion := cacheGeneration(ctx, d.rdb, r.log, genKey)
+	require.NotEmpty(t, oldVersion.epoch)
+	oldKey := generationCacheKey(oldVersion, redisKey("category", 42, "g", oldVersion.generation))
 	started, releaseCh := make(chan struct{}), make(chan struct{})
 	inflightDone := make(chan struct{})
 	var releaseOnce sync.Once
@@ -323,14 +346,23 @@ func TestUpdateCannotBeUndoneByInflightLoad(t *testing.T) {
 		t.Fatal("in-flight load did not start")
 	}
 
-	// The update commits and advances the generation while the load still runs.
+	if reset {
+		// Simulate the key loss from a nonpersistent Redis restart while Mall
+		// still has a read in flight. The next invalidation reuses counter 1.
+		require.NoError(t, d.rdb.FlushDB(ctx).Err())
+	}
 	_, err := r.UpdateCategory(ctx, 42, "new", 0)
 	require.NoError(t, err)
+	if reset {
+		newVersion := cacheGeneration(ctx, d.rdb, r.log, genKey)
+		require.Equal(t, oldVersion.generation, newVersion.generation)
+		require.NotEqual(t, oldVersion.epoch, newVersion.epoch)
+	}
 	release()
 	<-inflightDone
 
-	// The stale load filled the superseded generation...
-	require.True(t, mr.Exists(redisKey("category", 42, "g", 0)))
+	// The stale load filled the superseded key...
+	require.True(t, mr.Exists(oldKey))
 	// ...but readers never consult it again.
 	value, err := r.GetCategory(ctx, 42)
 	require.NoError(t, err)
@@ -447,12 +479,13 @@ func TestEmptyListIsCachedAndFailedMutationDoesNotInvalidate(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, rows)
 	}
-	value, err := mr.Get(redisKey(categoryListCacheKey(0, 20, 0), "g", 0))
+	key := versionedKeyForTest(t, r.data, redisKey(categoryListCacheKey(0, 20, 0), "g", 0))
+	value, err := mr.Get(key)
 	require.NoError(t, err)
 	require.Equal(t, "[]", value)
 	_, err = r.CreateCategory(context.Background(), 0, "new", 0)
 	require.Error(t, err)
-	require.True(t, mr.Exists(redisKey(categoryListCacheKey(0, 20, 0), "g", 0)))
+	require.True(t, mr.Exists(key))
 	require.False(t, mr.Exists(categoryListGenerationKey), "a failed mutation must not advance the list generation")
 }
 
@@ -467,20 +500,20 @@ func TestCreateReplacesNegativeCache(t *testing.T) {
 	value, err := r.GetCategory(ctx, 42)
 	require.NoError(t, err)
 	require.Nil(t, value)
-	negative, err := mr.Get(redisKey("category", 42, "g", 0))
+	negative, err := mr.Get(versionedKeyForTest(t, r.data, redisKey("category", 42, "g", 0)))
 	require.NoError(t, err)
 	require.Equal(t, "null", negative)
 	_, err = r.CreateCategory(ctx, 0, "created", 0)
 	require.NoError(t, err)
 	// The create advanced the generation, so the negative entry below the old
 	// generation can no longer be read.
-	createdGeneration, err := mr.Get(categoryGenerationKey(42))
+	createdGeneration, err := mr.Get(cacheGenerationStorageKey(categoryGenerationKey(42)))
 	require.NoError(t, err)
 	require.Equal(t, "1", createdGeneration)
 	value, err = r.GetCategory(ctx, 42)
 	require.NoError(t, err)
 	require.Equal(t, "created", value.Name)
-	require.GreaterOrEqual(t, mr.TTL(redisKey("category", 42, "g", 1)), 10*time.Minute)
+	require.GreaterOrEqual(t, mr.TTL(versionedKeyForTest(t, r.data, redisKey("category", 42, "g", 1))), 10*time.Minute)
 }
 
 func TestGenerationCommitAndFailureSemantics(t *testing.T) {
@@ -490,7 +523,9 @@ func TestGenerationCommitAndFailureSemantics(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	key := "product:list:gen"
-	require.Zero(t, cacheGeneration(ctx, d.rdb, logger, key))
+	version := cacheGeneration(ctx, d.rdb, logger, key)
+	require.NotEmpty(t, version.epoch)
+	require.Zero(t, version.generation)
 	state := &txState{}
 	txCtx := context.WithValue(ctx, txStateKey{}, state)
 	bumpCacheGeneration(txCtx, d.rdb, logger, key)
@@ -498,13 +533,17 @@ func TestGenerationCommitAndFailureSemantics(t *testing.T) {
 	require.Len(t, state.afterCommit, 1)
 	cancel()
 	state.afterCommit[0]()
-	require.Equal(t, int64(1), cacheGeneration(context.Background(), d.rdb, logger, key))
+	require.Equal(t, cacheVersion{epoch: version.epoch, generation: 1}, cacheGeneration(context.Background(), d.rdb, logger, key))
 	for _, invalid := range []string{"not-an-integer", "-2"} {
 		require.NoError(t, mr.Set(key, invalid))
-		require.Equal(t, int64(-1), cacheGeneration(context.Background(), d.rdb, logger, key))
+		require.Empty(t, cacheGeneration(context.Background(), d.rdb, logger, key))
 	}
+	mr.Del(key)
+	_, err := mr.Lpush(key, "wrong-type")
+	require.NoError(t, err)
+	require.Empty(t, cacheGeneration(context.Background(), d.rdb, logger, key))
 	require.NoError(t, d.rdb.Close())
-	require.Equal(t, int64(-1), cacheGeneration(context.Background(), d.rdb, logger, key))
+	require.Empty(t, cacheGeneration(context.Background(), d.rdb, logger, key))
 }
 
 func TestLoginAlwaysLoadsCurrentCredentials(t *testing.T) {
@@ -512,14 +551,15 @@ func TestLoginAlwaysLoadsCurrentCredentials(t *testing.T) {
 	mr := miniredis.RunT(t)
 	r := NewUserRepo(newTestData(t, q, mr), log.DefaultLogger)
 	ctx := context.Background()
-	r.setCache(ctx, redisKey("user", 42, "g", 0), &biz.UserProfile{ID: 42, Nickname: "cached"})
+	key := versionedKeyForTest(t, r.data, redisKey("user", 42, "g", 0))
+	r.setCache(ctx, key, &biz.UserProfile{ID: 42, Nickname: "cached"})
 	first := q.EXPECT().GetUserByPhoneHash(gomock.Any(), "hash42").Return(db.User{ID: 42, PasswordHash: "password-one"}, nil)
 	q.EXPECT().GetUserByPhoneHash(gomock.Any(), "hash42").Return(db.User{ID: 42, PasswordHash: "password-two"}, nil).After(first)
 	for _, password := range []string{"password-one", "password-two"} {
 		u, err := r.GetUserByPhoneHash(ctx, "hash42")
 		require.NoError(t, err)
 		require.Equal(t, password, u.PasswordHash)
-		profile, err := mr.Get(redisKey("user", 42, "g", 0))
+		profile, err := mr.Get(key)
 		require.NoError(t, err)
 		require.NotContains(t, profile, "PasswordHash")
 		require.NotContains(t, profile, password)

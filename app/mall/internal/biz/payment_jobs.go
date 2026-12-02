@@ -13,7 +13,16 @@ const CheckPayJobKind = "check_pay"
 
 const ClosePayJobKind = "close_pay"
 
+const PaymentTriggerAPIClose = "api_close"
+
 const ReconcileRefundsJobKind = "reconcile_refunds"
+
+// PayCloseTooEarly carries a delay measured by PostgreSQL under the order lock.
+// It keeps exhausted polls asleep until the payment window has really ended.
+type PayCloseTooEarly struct{ RetryAfter time.Duration }
+
+func (*PayCloseTooEarly) Error() string { return ErrOrderNotExpired.Error() }
+func (*PayCloseTooEarly) Unwrap() error { return ErrOrderNotExpired }
 
 type ReconcileRefundsArgs struct{}
 
@@ -23,6 +32,8 @@ type CheckPayArgs struct {
 	// ConfirmUnissued is an in-process settlement guard for synthetic closure
 	// after provider absence, never an instruction persisted in a polling job.
 	ConfirmUnissued bool `json:"-"`
+	// DB time sampled before querying an issued APP/WAP action that was absent.
+	ConfirmSignedAbsentAt time.Time `json:"-"`
 
 	// A committed manual retry gets a fresh unique key, independent of older
 	// scheduled/running polls. It also fences execution and technical failures
@@ -35,9 +46,8 @@ type CheckPayArgs struct {
 	PollCount             int    `json:"poll_count"`
 	MaxPolls              int    `json:"max_polls"`
 	PollIntervalSeconds   int    `json:"poll_interval_seconds"`
-	// OrderExpiresAt bounds poll-triggered close: closing earlier would cancel
-	// an order that is still inside its payment window. Zero means the enqueuer
-	// could not supply the deadline and legacy close-on-exhaustion applies.
+	// Informational for existing job payloads; the locked order and database
+	// clock, not this value, control poll-triggered close.
 	OrderExpiresAt time.Time `json:"order_expires_at"`
 }
 

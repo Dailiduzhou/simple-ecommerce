@@ -123,23 +123,18 @@ func cacheAside[T any](ctx context.Context, d *Data, logger *log.Helper, key str
 	}
 }
 
-func generationCacheKey(generation int64, key string) string {
-	if generation < 0 {
+func generationCacheKey(version cacheVersion, key string) string {
+	if version.epoch == "" {
 		return ""
 	}
-	return key
+	return redisKey(key, version.epoch)
 }
 
-// generatedEntityCacheKey scopes a single-entity cache key to the current value
-// of its generation key. Writers advance the generation after commit, so a load
-// that started before a concurrent delete/update can no longer publish a stale
-// value under a reachable key (the old generation expires with its TTL). A
-// failed generation GET disables caching: it must never fall back to an
-// unversioned key that old writers could still target.
+// generatedEntityCacheKey scopes a detail key to the current generation and
+// cache epoch. After invalidation or cache reset, in-flight loads write only
+// to unreachable keys that expire with their TTL. A failed version read
+// disables caching instead of falling back to an unversioned key.
 func generatedEntityCacheKey(ctx context.Context, d *Data, logger *log.Helper, generationKey, baseKey string) string {
-	generation := readCacheGeneration(ctx, d.rdb, logger, generationKey)
-	if generation < 0 {
-		return ""
-	}
-	return redisKey(baseKey, "g", generation)
+	version := readCacheGeneration(ctx, d.rdb, logger, generationKey)
+	return generationCacheKey(version, redisKey(baseKey, "g", version.generation))
 }

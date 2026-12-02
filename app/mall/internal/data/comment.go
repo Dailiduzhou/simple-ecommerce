@@ -59,11 +59,8 @@ func (r *CommentRepo) Create(ctx context.Context, a biz.Actor, postID int64, tex
 		if e != nil {
 			return e
 		}
-		u, e := q.GetUserByID(ctx, a.ID)
-		if e != nil {
-			return e
-		}
-		out = &biz.Comment{ID: c.ID, PostID: postID, Author: biz.Author{ID: a.ID, Nickname: u.Nickname}, Content: text, RootID: rootID, ReplyToID: targetID, CreatedAt: c.CreatedAt.Time}
+		out = &biz.Comment{ID: c.ID, PostID: c.PostID, Author: biz.Author{ID: c.AuthorID.Int64, Nickname: c.Nickname}, Content: c.Content, RootID: c.RootCommentID.Int64, ReplyToID: c.ReplyToCommentID.Int64, CreatedAt: c.CreatedAt.Time}
+		setReplyTarget(out, c.TargetDeleted, c.TargetAuthorID, c.TargetNickname)
 		return nil
 	})
 	return
@@ -126,10 +123,8 @@ func (r *CommentRepo) list(ctx context.Context, postID, rootID int64, p biz.Page
 			return nil, "", e
 		}
 		for _, c := range rows {
-			item := biz.Comment{ID: c.ID, PostID: postID, Author: biz.Author{ID: c.AuthorID.Int64, Nickname: c.Nickname}, Content: c.Content, CreatedAt: c.CreatedAt.Time, RootID: c.RootCommentID.Int64, ReplyToID: c.ReplyToCommentID.Int64, ReplyToDeleted: c.TargetDeleted}
-			if !c.TargetDeleted {
-				item.ReplyToAuthor = &biz.Author{ID: c.TargetAuthorID, Nickname: c.TargetNickname}
-			}
+			item := biz.Comment{ID: c.ID, PostID: postID, Author: biz.Author{ID: c.AuthorID.Int64, Nickname: c.Nickname}, Content: c.Content, CreatedAt: c.CreatedAt.Time, RootID: c.RootCommentID.Int64, ReplyToID: c.ReplyToCommentID.Int64}
+			setReplyTarget(&item, c.TargetDeleted, c.TargetAuthorID, c.TargetNickname)
 			out = append(out, item)
 		}
 	}
@@ -140,6 +135,13 @@ func (r *CommentRepo) list(ctx context.Context, postID, rootID int64, p biz.Page
 		next = biz.NextCursor(p, last.CreatedAt, last.ID)
 	}
 	return out, next, nil
+}
+
+func setReplyTarget(comment *biz.Comment, deleted bool, authorID int64, nickname string) {
+	comment.ReplyToDeleted = deleted
+	if comment.ReplyToID > 0 && !deleted {
+		comment.ReplyToAuthor = &biz.Author{ID: authorID, Nickname: nickname}
+	}
 }
 
 func (r *CommentRepo) Delete(ctx context.Context, a biz.Actor, postID, id int64) error {

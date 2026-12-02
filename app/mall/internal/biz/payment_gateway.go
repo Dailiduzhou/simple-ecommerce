@@ -36,7 +36,15 @@ func (g *paymentGateway) Capabilities(method PaymentMethod) (PaymentCapabilities
 	if err != nil {
 		return PaymentCapabilities{}, err
 	}
-	return adapter.Capabilities(method.Normalize()), nil
+	return adapter.Capabilities(method.Normalize())
+}
+
+func (g *paymentGateway) ValidatePrepay(method PaymentMethod, extension map[string]string) error {
+	adapter, err := g.adapter(method)
+	if err != nil {
+		return err
+	}
+	return adapter.ValidatePrepay(method.Normalize(), extension)
 }
 
 func (g *paymentGateway) Prepay(ctx context.Context, req PaymentPrepayRequest) (*PaymentPrepayResult, error) {

@@ -139,14 +139,7 @@ type OrderRepo interface {
 	GetOrderByOrderNo(ctx context.Context, orderNo string) (Order, error)
 	GetOrderByUser(ctx context.Context, id, userID int64) (Order, error)
 	HasOngoingOrders(ctx context.Context, userID int64) (bool, error)
-	ListOngoingOrdersByUser(ctx context.Context, userID int64, limit, offset int32) ([]Order, error)
-	CountOngoingOrdersByUser(ctx context.Context, userID int64) (int64, error)
-	ListOrdersByUser(ctx context.Context, userID int64, limit, offset int32) ([]Order, error)
-	CountOrdersByUser(ctx context.Context, userID int64) (int64, error)
-	ListOrdersByMerchant(ctx context.Context, merchantID int64, ongoing bool, limit, offset int32) ([]Order, error)
-	CountOrdersByMerchant(ctx context.Context, merchantID int64, ongoing bool) (int64, error)
-	ListAllOrders(ctx context.Context, ongoing bool, limit, offset int32) ([]Order, error)
-	CountAllOrders(ctx context.Context, ongoing bool) (int64, error)
+	ListOrderPage(ctx context.Context, req ListOrdersReq) ([]Order, int64, error)
 	CancelOrderByUser(ctx context.Context, id, userID int64) error
 }
 
@@ -333,34 +326,8 @@ func (uc *orderUsecase) ListOrders(ctx context.Context, actor Actor, req *ListOr
 		// Buyer self-service never selects somebody's merchant sales page.
 		req.MerchantID = 0
 	}
-	var orders []Order
-	var total int64
-	switch {
-	case req.MerchantID > 0:
-		orders, err = uc.repo.ListOrdersByMerchant(ctx, req.MerchantID, req.Ongoing, pagination.Limit, pagination.Offset)
-		if err != nil {
-			return nil, 0, err
-		}
-		total, err = uc.repo.CountOrdersByMerchant(ctx, req.MerchantID, req.Ongoing)
-	case req.UserID > 0 && req.Ongoing:
-		orders, err = uc.repo.ListOngoingOrdersByUser(ctx, req.UserID, pagination.Limit, pagination.Offset)
-		if err != nil {
-			return nil, 0, err
-		}
-		total, err = uc.repo.CountOngoingOrdersByUser(ctx, req.UserID)
-	case req.UserID > 0:
-		orders, err = uc.repo.ListOrdersByUser(ctx, req.UserID, pagination.Limit, pagination.Offset)
-		if err != nil {
-			return nil, 0, err
-		}
-		total, err = uc.repo.CountOrdersByUser(ctx, req.UserID)
-	default:
-		orders, err = uc.repo.ListAllOrders(ctx, req.Ongoing, pagination.Limit, pagination.Offset)
-		if err != nil {
-			return nil, 0, err
-		}
-		total, err = uc.repo.CountAllOrders(ctx, req.Ongoing)
-	}
+	req.Limit, req.Offset = pagination.Limit, pagination.Offset
+	orders, total, err := uc.repo.ListOrderPage(ctx, *req)
 	if err != nil {
 		return nil, 0, err
 	}

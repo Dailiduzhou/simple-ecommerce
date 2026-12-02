@@ -16,7 +16,7 @@ message Bootstrap {
 }
 
 message Snowflake {
-  int32 node_id = 1;
+  optional int32 node_id = 1;
 }
 
 message Auth {
@@ -91,6 +91,8 @@ message Data {
   }
   Database database = 1;
   Redis redis = 2;
+  // Separate instance for disposable projections. An empty address disables caching.
+  Redis cache_redis = 3;
 }
 
 message Payment {

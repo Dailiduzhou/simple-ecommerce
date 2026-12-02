@@ -72,7 +72,7 @@ func scheduleCacheInvalidation(ctx context.Context, rdb *redis.Client, logger *l
 func (b *redisCacheInvalidation) add(generations, deletes []string) {
 	for _, key := range generations {
 		if key != "" {
-			b.generations[key] = struct{}{}
+			b.generations[cacheGenerationStorageKey(key)] = struct{}{}
 		}
 	}
 	for _, key := range deletes {

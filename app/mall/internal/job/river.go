@@ -108,27 +108,14 @@ func (w *CheckPayWorker) Work(ctx context.Context, job *river.Job[biz.CheckPayAr
 		return river.JobSnooze(time.Duration(args.PollIntervalSeconds) * time.Second)
 	}
 
-	// Closing earlier would cancel an order that is still inside its payment
-	// window; expire_order (authoritative via the database clock) settles the
-	// order at expiry. This poll path only acts as a backstop at/after the
-	// deadline. Jobs whose enqueuer could not embed the deadline (callback-
-	// and admin-triggered checks) resolve it from the order row.
-	deadline := args.OrderExpiresAt
-	if deadline.IsZero() {
-		expiry, err := w.paymentRepo.GetOrderExpiry(ctx, args.PaymentID)
-		if err != nil {
-			return w.retryable(ctx, args, err)
-		}
-		deadline = expiry
-	}
-	if !deadline.IsZero() {
-		if wait := time.Until(deadline.Add(biz.PaymentExpirySafetyMargin)); wait > 0 {
+	// Polling is only a backstop; the repository verifies the payment
+	// window using PostgreSQL's clock under the order lock.
+	if err := w.paymentRepo.MarkExpiredPayClosePending(ctx, args); err != nil {
+		var early *biz.PayCloseTooEarly
+		if errors.As(err, &early) {
 			observability.PaymentReconcileJob(ctx, args.Provider, "pending")
-			return river.JobSnooze(max(time.Second, wait))
+			return river.JobSnooze(max(time.Second, early.RetryAfter))
 		}
-	}
-
-	if err := w.paymentRepo.MarkPayClosePending(ctx, args); err != nil {
 		return w.retryable(ctx, args, err)
 	}
 	return nil

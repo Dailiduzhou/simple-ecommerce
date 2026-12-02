@@ -192,8 +192,8 @@ func TestUserRepo_CreateUser_CachesByIDAndPhoneHash(t *testing.T) {
 
 	// The create advanced the generation and the read repopulated the profile
 	// cache under it, without credentials.
-	require.Equal(t, "1", d.rdb.Get(context.Background(), userGenerationKey(3)).Val())
-	profile := d.rdb.Get(context.Background(), redisKey("user", 3, "g", 1)).Val()
+	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey(userGenerationKey(3))).Val())
+	profile := d.rdb.Get(context.Background(), versionedKeyForTest(t, d, redisKey("user", 3, "g", 1))).Val()
 	require.NotContains(t, profile, "pwd3")
 	require.NotContains(t, profile, "PasswordHash")
 }
@@ -254,7 +254,7 @@ func TestUserRepo_UpdateUser_RefreshesCaches(t *testing.T) {
 
 	d := newTestData(t, mockQ, mr)
 	repo := NewUserRepo(d, log.DefaultLogger)
-	repo.setCache(context.Background(), redisKey("user", 5, "g", 0), &biz.UserProfile{
+	repo.setCache(context.Background(), versionedKeyForTest(t, d, redisKey("user", 5, "g", 0)), &biz.UserProfile{
 		ID:       5,
 		Nickname: "old",
 		Role:     "user",
@@ -300,7 +300,7 @@ func TestUserRepo_DeleteUser_ClearsCaches(t *testing.T) {
 	d := newTestData(t, mockQ, mr)
 	repo := NewUserRepo(d, log.DefaultLogger)
 	repo.tx = testTxManager{q: mockQ}
-	repo.setCache(context.Background(), redisKey("user", 6, "g", 0), &biz.UserProfile{
+	repo.setCache(context.Background(), versionedKeyForTest(t, d, redisKey("user", 6, "g", 0)), &biz.UserProfile{
 		ID:       6,
 		Nickname: "delete_me",
 		Role:     "user",
@@ -317,8 +317,8 @@ func TestUserRepo_DeleteUser_ClearsCaches(t *testing.T) {
 
 	// The delete advanced the generation: the cached profile below it is no
 	// longer reachable even though its key survives until the TTL expires.
-	require.Equal(t, "1", d.rdb.Get(context.Background(), userGenerationKey(6)).Val())
-	assert.Equal(t, int64(0), d.rdb.Exists(context.Background(), redisKey("user", 6, "g", 1)).Val())
+	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey(userGenerationKey(6))).Val())
+	assert.Equal(t, int64(0), d.rdb.Exists(context.Background(), versionedKeyForTest(t, d, redisKey("user", 6, "g", 1))).Val())
 }
 
 func TestUserRepo_UpdateUserPasswordAdvancesTheProfileGeneration(t *testing.T) {
@@ -335,5 +335,5 @@ func TestUserRepo_UpdateUserPasswordAdvancesTheProfileGeneration(t *testing.T) {
 	d := newTestData(t, mockQ, mr)
 	repo := NewUserRepo(d, log.DefaultLogger)
 	require.NoError(t, repo.UpdateUserPassword(ctx, 5, 1, "new-hash"))
-	require.Equal(t, "1", d.rdb.Get(ctx, userGenerationKey(5)).Val())
+	require.Equal(t, "1", d.rdb.Get(ctx, cacheGenerationStorageKey(userGenerationKey(5))).Val())
 }

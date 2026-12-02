@@ -22,18 +22,6 @@ func (r *PaymentRepo) setCache(ctx context.Context, key string, payment *biz.Pay
 	writeJSONCache(ctx, r.data, r.log, key, payment, 15*time.Minute)
 }
 
-func paymentCacheKeysFor(payment db.Payment, gen int64) []string {
-	keys := []string{
-		redisKey("payment", payment.ID, "g", gen),
-		redisKey("payment", "order", payment.OrderID, "g", gen),
-		redisKey("payment", "order", payment.OrderID, "active", payment.PayChannel, "g", gen),
-	}
-	if payment.OutTradeNo != "" {
-		keys = append(keys, redisKey("payment", "out_trade_no", payment.OutTradeNo, "g", gen))
-	}
-	return keys
-}
-
 func paymentGenerationKeys(payment db.Payment) []string {
 	return []string{redisKey("payment", payment.ID, "gen"), redisKey("payment", "order", payment.OrderID, "gen"), redisKey("payment", "out_trade_no", payment.OutTradeNo, "gen")}
 }

@@ -38,7 +38,7 @@ type Querier interface {
 	CountProductsByCategory(ctx context.Context, arg CountProductsByCategoryParams) (int64, error)
 	CountSubCategories(ctx context.Context, parentID pgtype.Int8) (int64, error)
 	CreateCategory(ctx context.Context, arg CreateCategoryParams) (Category, error)
-	CreateComment(ctx context.Context, arg CreateCommentParams) (PostComment, error)
+	CreateComment(ctx context.Context, arg CreateCommentParams) (CreateCommentRow, error)
 	CreateEvent(ctx context.Context, arg CreateEventParams) (Event, error)
 	CreateMediaAsset(ctx context.Context, arg CreateMediaAssetParams) (MediaAsset, error)
 	CreateOrder(ctx context.Context, arg CreateOrderParams) (Order, error)
@@ -71,6 +71,8 @@ type Querier interface {
 	GetActivePaymentByOrderChannel(ctx context.Context, arg GetActivePaymentByOrderChannelParams) (Payment, error)
 	GetCategory(ctx context.Context, id int64) (Category, error)
 	GetComment(ctx context.Context, arg GetCommentParams) (PostComment, error)
+	// Unlike CURRENT_TIMESTAMP, this also advances while a transaction waits for locks.
+	GetDatabaseTime(ctx context.Context) (pgtype.Timestamptz, error)
 	GetDefaultShippingAddress(ctx context.Context, userID int64) (ShippingAddress, error)
 	GetEvent(ctx context.Context, id int64) (Event, error)
 	GetLatestPaymentByOrder(ctx context.Context, orderID int64) (Payment, error)
@@ -83,9 +85,6 @@ type Querier interface {
 	GetOrderByUser(ctx context.Context, arg GetOrderByUserParams) (Order, error)
 	GetOrderByUserForUpdate(ctx context.Context, arg GetOrderByUserForUpdateParams) (Order, error)
 	GetOrderByUserIdempotency(ctx context.Context, arg GetOrderByUserIdempotencyParams) (Order, error)
-	// Poll-triggered close must respect the order payment window even when the
-	// enqueue site could not embed the deadline (callback/admin triggered jobs).
-	GetOrderExpiryByPaymentID(ctx context.Context, id int64) (pgtype.Timestamptz, error)
 	GetOrderForUpdate(ctx context.Context, id int64) (Order, error)
 	// Refund settlement locks the order row before the payment row, matching
 	// every other order-payment transaction (ApplyPayQuery, ExpireOrder,
@@ -186,6 +185,8 @@ type Querier interface {
 	// row locks. 1279476053 is reserved for account-role mutations (media I/O uses
 	// 1279476052); the lock is held until the surrounding transaction ends.
 	LockUserRoleChanges(ctx context.Context) error
+	// The role must stay valid until the dependent product has been inserted.
+	LockUserRoleForShare(ctx context.Context, id int64) (string, error)
 	MarkMediaDeleted(ctx context.Context, id int64) error
 	MarkMediaDeleting(ctx context.Context, id int64) (int64, error)
 	MarkMediaStagingCleaned(ctx context.Context, id int64) error
@@ -219,6 +220,8 @@ type Querier interface {
 	ReleaseMediaIOLock(ctx context.Context, dollar_1 int64) (bool, error)
 	RequirePaymentReconciliation(ctx context.Context, arg RequirePaymentReconciliationParams) (Payment, error)
 	ResolvePaymentReconciliation(ctx context.Context, arg ResolvePaymentReconciliationParams) (ResolvePaymentReconciliationRow, error)
+	// Only update rows yielded by the ordered locking scan. Cancellation, expiry
+	// and refund restoration all take product locks in the same order as checkout.
 	RestoreOrderItemStock(ctx context.Context, orderID int64) error
 	RetryOrderRefund(ctx context.Context, id int64) (OrderRefund, error)
 	RetryPaymentReconciliation(ctx context.Context, arg RetryPaymentReconciliationParams) (Payment, error)

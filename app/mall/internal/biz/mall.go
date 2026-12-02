@@ -78,14 +78,12 @@ type MediaInfo struct {
 }
 
 type ProductRepo interface {
-	CountProducts(ctx context.Context, merchantID, categoryID int64) (int64, error)
 	CreateProduct(ctx context.Context, merchantID, categoryID int64, name string, price decimal.Decimal, discount decimal.Decimal, stock int32, status int16, coverImage []MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error)
 	DecrProductStock(ctx context.Context, ID int64, amount int32) (int32, error)
 	GetProduct(ctx context.Context, id int64) (*Product, error)
 	// GetProductForManagement bypasses the read cache for authorization decisions.
 	GetProductForManagement(ctx context.Context, id int64) (*Product, error)
-	ListProducts(ctx context.Context, merchantID int64, limit int32, offset int32) ([]Product, error)
-	ListProductsByCategory(ctx context.Context, merchantID, categoryID int64, limit int32, offset int32) ([]Product, error)
+	ListProductPage(ctx context.Context, merchantID, categoryID int64, limit, offset int32) ([]Product, int64, error)
 	SoftDeleteProduct(ctx context.Context, id int64) error
 	UpdateProduct(ctx context.Context, id int64, categoryID int64, name string, price decimal.Decimal, discount decimal.Decimal, coverImage []MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error)
 	AdjustStock(context.Context, StockAdjustmentInput) (*StockAdjustment, error)
@@ -183,15 +181,7 @@ func (uc *productUsecase) ListProducts(ctx context.Context, merchantID, category
 	if err != nil {
 		return nil, 0, err
 	}
-	total, err := uc.repo.CountProducts(ctx, merchantID, categoryID)
-	if err != nil {
-		return nil, 0, err
-	}
-	if categoryID > 0 {
-		ps, err := uc.repo.ListProductsByCategory(ctx, merchantID, categoryID, pagination.Limit, pagination.Offset)
-		return ps, int32(total), err
-	}
-	ps, err := uc.repo.ListProducts(ctx, merchantID, pagination.Limit, pagination.Offset)
+	ps, total, err := uc.repo.ListProductPage(ctx, merchantID, categoryID, pagination.Limit, pagination.Offset)
 	return ps, int32(total), err
 }
 

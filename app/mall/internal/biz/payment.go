@@ -115,7 +115,7 @@ func (uc *paymentUsecase) ClosePayment(ctx context.Context, actor Actor, outTrad
 	if uc.paymentJobs == nil {
 		return nil, errors.ServiceUnavailable("PAYMENT_MQ_NOT_CONFIGURED", "payment mq is required for reliable close")
 	}
-	closeArgs := CheckPayArgs{PaymentID: payment.ID, Provider: method.Provider, Trigger: "api_close"}
+	closeArgs := CheckPayArgs{PaymentID: payment.ID, Provider: method.Provider, Trigger: PaymentTriggerAPIClose}
 	if err := uc.paymentRepo.MarkPayClosePending(ctx, closeArgs); err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func (uc *paymentUsecase) ClosePayment(ctx context.Context, actor Actor, outTrad
 		return nil, fmt.Errorf("payment provider returned an empty close result")
 	}
 	if result.Success {
-		err = uc.paymentRepo.ApplyPayQuery(ctx, CheckPayArgs{PaymentID: payment.ID, Provider: method.Provider, Trigger: "api_close"}, &PaymentQueryResult{
+		err = uc.paymentRepo.ApplyPayQuery(ctx, closeArgs, &PaymentQueryResult{
 			Method: method, OutTradeNo: payment.OutTradeNo, TransactionID: result.TransactionID,
 			TradeState: TradeStateClosed, Amount: payment.Amount, Currency: payment.Currency,
 		})

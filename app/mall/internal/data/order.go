@@ -284,8 +284,8 @@ func (r *OrderRepo) ListOngoingOrdersByUser(ctx context.Context, userID int64, l
 	}
 	limit, offset = pagination.Limit, pagination.Offset
 	genKey := redisKey("order", "user", "ongoing", userID, "gen")
-	generation := readCacheGeneration(ctx, r.data.rdb, r.log, genKey)
-	cacheKey := generationCacheKey(generation, redisKey("order", "user", "ongoing", userID, generation, limit, offset))
+	version := readCacheGeneration(ctx, r.data.rdb, r.log, genKey)
+	cacheKey := generationCacheKey(version, redisKey("order", "user", "ongoing", userID, version.generation, limit, offset))
 	return r.listOrders(ctx, cacheKey, func() ([]db.Order, error) {
 		return querierFromContext(ctx, r.data.q).ListOngoingOrdersByUser(ctx, db.ListOngoingOrdersByUserParams{UserID: userID, Limit: limit, Offset: offset})
 	})
@@ -298,8 +298,8 @@ func (r *OrderRepo) ListOrdersByMerchant(ctx context.Context, merchantID int64, 
 	}
 	limit, offset = pagination.Limit, pagination.Offset
 	genKey := redisKey("order", "merchant", merchantID, "gen")
-	generation := readCacheGeneration(ctx, r.data.rdb, r.log, genKey)
-	cacheKey := generationCacheKey(generation, redisKey("order", "merchant", merchantID, generation, ongoing, limit, offset))
+	version := readCacheGeneration(ctx, r.data.rdb, r.log, genKey)
+	cacheKey := generationCacheKey(version, redisKey("order", "merchant", merchantID, version.generation, ongoing, limit, offset))
 	return r.listOrders(ctx, cacheKey, func() ([]db.Order, error) {
 		return querierFromContext(ctx, r.data.q).ListOrdersByMerchant(ctx, db.ListOrdersByMerchantParams{MerchantID: merchantID, Ongoing: ongoing, LimitRows: limit, OffsetRows: offset})
 	})
@@ -316,8 +316,8 @@ func (r *OrderRepo) ListAllOrders(ctx context.Context, ongoing bool, limit, offs
 	}
 	limit, offset = pagination.Limit, pagination.Offset
 	genKey := redisKey("order", "all", "gen")
-	generation := readCacheGeneration(ctx, r.data.rdb, r.log, genKey)
-	cacheKey := generationCacheKey(generation, redisKey("order", "all", generation, ongoing, limit, offset))
+	version := readCacheGeneration(ctx, r.data.rdb, r.log, genKey)
+	cacheKey := generationCacheKey(version, redisKey("order", "all", version.generation, ongoing, limit, offset))
 	return r.listOrders(ctx, cacheKey, func() ([]db.Order, error) {
 		return querierFromContext(ctx, r.data.q).ListAllOrders(ctx, db.ListAllOrdersParams{Ongoing: ongoing, LimitRows: limit, OffsetRows: offset})
 	})
@@ -334,8 +334,8 @@ func (r *OrderRepo) ListOrdersByUser(ctx context.Context, userID int64, limit, o
 	}
 	limit, offset = pagination.Limit, pagination.Offset
 	genKey := redisKey("order", "user", userID, "gen")
-	generation := readCacheGeneration(ctx, r.data.rdb, r.log, genKey)
-	cacheKey := generationCacheKey(generation, redisKey("order", "user", userID, generation, limit, offset))
+	version := readCacheGeneration(ctx, r.data.rdb, r.log, genKey)
+	cacheKey := generationCacheKey(version, redisKey("order", "user", userID, version.generation, limit, offset))
 	return r.listOrders(ctx, cacheKey, func() ([]db.Order, error) {
 		return querierFromContext(ctx, r.data.q).ListOrdersByUser(ctx, db.ListOrdersByUserParams{UserID: userID, Limit: limit, Offset: offset})
 	})

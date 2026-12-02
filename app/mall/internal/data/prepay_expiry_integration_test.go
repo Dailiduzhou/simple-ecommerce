@@ -26,6 +26,7 @@ type barrierSigningGateway struct {
 func (g *barrierSigningGateway) Capabilities(biz.PaymentMethod) (biz.PaymentCapabilities, error) {
 	return biz.PaymentCapabilities{SupportsClose: true}, nil
 }
+func (*barrierSigningGateway) ValidatePrepay(biz.PaymentMethod, map[string]string) error { return nil }
 func (g *barrierSigningGateway) Query(context.Context, biz.PaymentQueryRequest) (*biz.PaymentQueryResult, error) {
 	return nil, biz.ErrProviderOrderNotExist
 }

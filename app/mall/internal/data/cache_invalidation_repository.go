@@ -26,7 +26,8 @@ func (r *CacheInvalidationRepo) FlushCacheInvalidations(ctx context.Context, lim
 		return 0, fmt.Errorf("cache invalidation batch must be between 1 and 1000")
 	}
 	if r.data.rdb == nil {
-		return 0, fmt.Errorf("cache invalidation requires Redis")
+		// A peer may still be serving cached projections during a config change.
+		return 0, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -43,8 +44,8 @@ func (r *CacheInvalidationRepo) FlushCacheInvalidations(ctx context.Context, lim
 			ids[i] = row.ID
 			batch.add(row.GenerationKeys, nil)
 		}
-		// Keep database row locks across the single bounded Redis round trip.
-		// Partial pipeline failure or a failed commit leaves every row retryable.
+		// Keep the row locks until the Redis update succeeds. A failed update
+		// or database commit leaves the batch retryable.
 		if err := batch.flush(); err != nil {
 			return err
 		}

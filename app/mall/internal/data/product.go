@@ -8,6 +8,7 @@ import (
 
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/biz"
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/data/db"
+	"github.com/go-kratos/kratos/v2/errors"
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -52,17 +53,32 @@ func (r *ProductRepo) CreateProduct(ctx context.Context, merchantID, categoryID 
 	if err != nil {
 		return nil, err
 	}
-	p, err := querierFromContext(ctx, r.data.q).CreateProduct(ctx, db.CreateProductParams{
-		MerchantID:  merchantID,
-		CategoryID:  categoryID,
-		Name:        name,
-		PriceMinor:  minor,
-		Discount:    discount,
-		Stock:       stock,
-		Status:      status,
-		CoverImage:  coverImageJSON,
-		MediaAssets: mediaAssetsJSON,
-		Description: pgtype.Text{String: descrption, Valid: descrption != ""},
+	var p db.Product
+	err = r.tx.InTx(ctx, func(ctx context.Context) error {
+		q := r.data.DB(ctx)
+		role, err := q.LockUserRoleForShare(ctx, merchantID)
+		if stderrors.Is(err, pgx.ErrNoRows) {
+			return errors.NotFound("PRODUCT_MERCHANT_NOT_FOUND", "collecting merchant account not found")
+		}
+		if err != nil {
+			return err
+		}
+		if !biz.Role(role).IsMerchant() {
+			return errors.BadRequest("PRODUCT_MERCHANT_ROLE_INVALID", "the collecting account must have the merchant role")
+		}
+		p, err = q.CreateProduct(ctx, db.CreateProductParams{
+			MerchantID:  merchantID,
+			CategoryID:  categoryID,
+			Name:        name,
+			PriceMinor:  minor,
+			Discount:    discount,
+			Stock:       stock,
+			Status:      status,
+			CoverImage:  coverImageJSON,
+			MediaAssets: mediaAssetsJSON,
+			Description: pgtype.Text{String: descrption, Valid: descrption != ""},
+		})
+		return err
 	})
 	if err != nil {
 		return nil, productWriteError(err)
@@ -90,8 +106,7 @@ func (r *ProductRepo) DecrProductStock(ctx context.Context, ID int64, amount int
 }
 
 func (r *ProductRepo) GetProduct(ctx context.Context, id int64) (*biz.Product, error) {
-	generation := readCacheGeneration(ctx, r.data.rdb, r.log, redisKey("product", id, "gen"))
-	key := generationCacheKey(generation, redisKey("product", id, "g", generation))
+	key := generatedEntityCacheKey(ctx, r.data, r.log, redisKey("product", id, "gen"), redisKey("product", id))
 	return cacheAside(ctx, r.data, r.log, key, r.getCache, r.setCache, func() (*biz.Product, error) {
 		row, err := r.data.DB(ctx).GetProduct(ctx, id)
 		if stderrors.Is(err, pgx.ErrNoRows) {
@@ -106,8 +121,8 @@ func (r *ProductRepo) GetProduct(ctx context.Context, id int64) (*biz.Product, e
 }
 
 func (r *ProductRepo) ListProducts(ctx context.Context, merchantID int64, limit int32, offset int32) ([]biz.Product, error) {
-	generation := readCacheGeneration(ctx, r.data.rdb, r.log, "product:list:gen")
-	key := generationCacheKey(generation, redisKey("product", "list", generation, merchantID, limit, offset))
+	version := readCacheGeneration(ctx, r.data.rdb, r.log, "product:list:gen")
+	key := generationCacheKey(version, redisKey("product", "list", version.generation, merchantID, limit, offset))
 	return cacheAside(ctx, r.data, r.log, key, r.getListCache, r.setListCache, func() ([]biz.Product, error) {
 		rows, err := r.data.DB(ctx).ListProducts(ctx, db.ListProductsParams{MerchantID: optionalMerchantID(merchantID), LimitRows: limit, OffsetRows: offset})
 		if err != nil {
@@ -118,8 +133,8 @@ func (r *ProductRepo) ListProducts(ctx context.Context, merchantID int64, limit 
 }
 
 func (r *ProductRepo) ListProductsByCategory(ctx context.Context, merchantID, categoryID int64, limit int32, offset int32) ([]biz.Product, error) {
-	generation := readCacheGeneration(ctx, r.data.rdb, r.log, redisKey("product", "category", categoryID, "gen"))
-	key := generationCacheKey(generation, redisKey("product", "category", categoryID, generation, merchantID, limit, offset))
+	version := readCacheGeneration(ctx, r.data.rdb, r.log, redisKey("product", "category", categoryID, "gen"))
+	key := generationCacheKey(version, redisKey("product", "category", categoryID, version.generation, merchantID, limit, offset))
 	return cacheAside(ctx, r.data, r.log, key, r.getListCache, r.setListCache, func() ([]biz.Product, error) {
 		rows, err := r.data.DB(ctx).ListProductsByCategory(ctx, db.ListProductsByCategoryParams{CategoryID: categoryID, MerchantID: optionalMerchantID(merchantID), LimitRows: limit, OffsetRows: offset})
 		if err != nil {

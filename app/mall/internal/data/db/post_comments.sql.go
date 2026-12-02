@@ -12,9 +12,21 @@ import (
 )
 
 const createComment = `-- name: CreateComment :one
-INSERT INTO post_comments (post_id, author_id, root_comment_id, reply_to_comment_id, content)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, post_id, author_id, root_comment_id, reply_to_comment_id, content, created_at, deleted_at
+WITH c AS (
+  INSERT INTO post_comments (post_id, author_id, root_comment_id, reply_to_comment_id, content)
+  VALUES ($1, $2, $3, $4, $5)
+  RETURNING id, post_id, author_id, root_comment_id, reply_to_comment_id, content, created_at, deleted_at
+)
+SELECT
+  c.id, c.post_id, c.author_id, c.root_comment_id, c.reply_to_comment_id, c.content, c.created_at, c.deleted_at,
+  COALESCE(u.nickname, '已注销')::text AS nickname,
+  (target.deleted_at IS NOT NULL)::boolean AS target_deleted,
+  CASE WHEN target.deleted_at IS NULL THEN COALESCE(target.author_id, 0) ELSE 0 END::bigint AS target_author_id,
+  CASE WHEN target.deleted_at IS NULL THEN COALESCE(tu.nickname, '已注销') ELSE '' END::text AS target_nickname
+FROM c
+LEFT JOIN users u ON u.id = c.author_id
+LEFT JOIN post_comments target ON target.post_id = c.post_id AND target.id = c.reply_to_comment_id
+LEFT JOIN users tu ON tu.id = target.author_id
 `
 
 type CreateCommentParams struct {
@@ -25,7 +37,22 @@ type CreateCommentParams struct {
 	Content          string
 }
 
-func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (PostComment, error) {
+type CreateCommentRow struct {
+	ID               int64
+	PostID           int64
+	AuthorID         pgtype.Int8
+	RootCommentID    pgtype.Int8
+	ReplyToCommentID pgtype.Int8
+	Content          string
+	CreatedAt        pgtype.Timestamptz
+	DeletedAt        pgtype.Timestamptz
+	Nickname         string
+	TargetDeleted    bool
+	TargetAuthorID   int64
+	TargetNickname   string
+}
+
+func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (CreateCommentRow, error) {
 	row := q.db.QueryRow(ctx, createComment,
 		arg.PostID,
 		arg.AuthorID,
@@ -33,7 +60,7 @@ func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (P
 		arg.ReplyToCommentID,
 		arg.Content,
 	)
-	var i PostComment
+	var i CreateCommentRow
 	err := row.Scan(
 		&i.ID,
 		&i.PostID,
@@ -43,6 +70,10 @@ func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (P
 		&i.Content,
 		&i.CreatedAt,
 		&i.DeletedAt,
+		&i.Nickname,
+		&i.TargetDeleted,
+		&i.TargetAuthorID,
+		&i.TargetNickname,
 	)
 	return i, err
 }

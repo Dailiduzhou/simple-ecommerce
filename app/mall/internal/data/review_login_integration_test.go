@@ -5,12 +5,17 @@ package data
 import (
 	"context"
 	"fmt"
+	"net"
+	"os"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	userv1 "github.com/Dailiduzhou/simple-ecommerce/api/user/v1"
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/biz"
+	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/conf"
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/server/middleware"
 	"github.com/Dailiduzhou/simple-ecommerce/pkg/pwdhash"
 	"github.com/go-kratos/kratos/v2/log"
@@ -27,6 +32,70 @@ type loginCountingRepo struct {
 func (r *loginCountingRepo) GetUserByPhoneHash(context.Context, string) (*biz.User, error) {
 	r.reads.Add(1)
 	return &biz.User{ID: 1, PasswordHash: r.hash}, nil
+}
+
+func TestProjectionCacheRejectsSessionRedisAliasIntegration(t *testing.T) {
+	f := newCorrectnessFixture(t)
+	sessionAddr := f.rdb.Options().Addr
+	ip, port, err := net.SplitHostPort(sessionAddr)
+	require.NoError(t, err)
+	if ip != "127.0.0.1" {
+		t.Skip("the session Redis fixture needs an IPv4 loopback address for the alias test")
+	}
+	sessions := redis.NewClient(f.rdb.Options())
+	alias := net.JoinHostPort("::ffff:127.0.0.1", port)
+	configured, cleanup, err := NewData(&conf.Data{CacheRedis: &conf.Data_Redis{Addr: alias, Db: 14}}, f.pool, sessions)
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+
+	key := f.prefix + ":cache_only"
+	for range 2 {
+		err := configured.rdb.Set(f.ctx, key, "cache", time.Minute).Err()
+		require.ErrorContains(t, err, "cache Redis must use a separate instance")
+	}
+	verifyClient := redis.NewClient(&redis.Options{Addr: sessionAddr, DB: 14})
+	t.Cleanup(func() { _ = verifyClient.Close() })
+	require.NoError(t, sessions.Ping(f.ctx).Err())
+	require.Zero(t, verifyClient.Exists(f.ctx, key).Val())
+	products := NewProductRepo(configured, f.tx, log.DefaultLogger)
+	product, err := products.GetProduct(f.ctx, f.productID)
+	require.NoError(t, err)
+	require.Equal(t, f.productID, product.ID)
+}
+
+func TestProjectionCacheAtCapacityDoesNotBreakLoginIntegration(t *testing.T) {
+	addr := os.Getenv("ECOMMERCE_INTEGRATION_CACHE_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("set ECOMMERCE_INTEGRATION_CACHE_REDIS_ADDR to a dedicated cache Redis with maxmemory configured")
+	}
+	f := newCorrectnessFixture(t)
+	sessions := redis.NewClient(f.rdb.Options())
+	configured, cleanup, err := NewData(&conf.Data{CacheRedis: &conf.Data_Redis{Addr: addr}}, f.pool, sessions)
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+	limit, err := configured.rdb.ConfigGet(f.ctx, "maxmemory").Result()
+	require.NoError(t, err)
+	maxBytes, err := strconv.Atoi(limit["maxmemory"])
+	require.NoError(t, err)
+	require.Greater(t, maxBytes, 0)
+	require.LessOrEqual(t, maxBytes, 16<<20, "use a bounded test cache")
+	genKey := redisKey("payment", f.userID, "gen")
+	logger := log.NewHelper(log.DefaultLogger)
+	bumpCacheGeneration(f.ctx, configured.rdb, logger, genKey)
+	version := cacheGeneration(f.ctx, configured.rdb, logger, genKey)
+	require.NotEmpty(t, version.epoch)
+	require.Positive(t, version.generation)
+	// A cache write larger than its entire memory budget must fail, and can't
+	// evict the epoch or counter. Authentication uses the other instance.
+	err = configured.rdb.Set(f.ctx, f.prefix+":oversized", strings.Repeat("x", maxBytes+1), time.Minute).Err()
+	require.ErrorContains(t, err, "OOM")
+	require.Equal(t, version, cacheGeneration(f.ctx, configured.rdb, logger, genKey))
+	require.Zero(t, sessions.Exists(f.ctx, cacheGenerationStorageKey(genKey)).Val())
+	hash, err := pwdhash.HashPassword("secret-pass")
+	require.NoError(t, err)
+	users := biz.NewUserUsecase(&loginCountingRepo{hash: hash}, NewAuthRepo(sessions, log.DefaultLogger), integrationAuthConfig(), log.DefaultLogger)
+	_, err = users.Login(f.ctx, "13800138000", "secret-pass")
+	require.NoError(t, err)
 }
 
 func TestReviewLoginQuotaAcrossIPsAndInstancesIntegration(t *testing.T) {

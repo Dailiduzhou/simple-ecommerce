@@ -16,12 +16,21 @@ FROM order_items
 WHERE order_id = $1;
 
 -- name: RestoreOrderItemStock :exec
+-- Only update rows yielded by the ordered locking scan. Cancellation, expiry
+-- and refund restoration all take product locks in the same order as checkout.
+WITH locked_items AS MATERIALIZED (
+    SELECT p.id, oi.quantity
+    FROM order_items oi
+    JOIN products p ON p.id = oi.product_id
+    WHERE oi.order_id = $1
+    ORDER BY p.id
+    FOR UPDATE OF p
+)
 UPDATE products p
-SET stock = p.stock + oi.quantity,
+SET stock = p.stock + locked_items.quantity,
     updated_at = CURRENT_TIMESTAMP
-FROM order_items oi
-WHERE oi.order_id = $1
-  AND oi.product_id = p.id;
+FROM locked_items
+WHERE p.id = locked_items.id;
 
 -- name: ListOrderItemsByOrderIDs :many
 SELECT * FROM order_items WHERE order_id=ANY($1::bigint[])

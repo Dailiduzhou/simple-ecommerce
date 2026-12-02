@@ -33,6 +33,15 @@ data:
     dial_timeout: 5s
     read_timeout: 0.2s
     write_timeout: 0.2s
+  # Disposable cache: must be a separate instance using volatile-lru (no persistence).
+  # Both Redis users need INFO permission so cache connections can verify isolation.
+  # An empty address leaves PostgreSQL reads uncached.
+  cache_redis:
+    addr: "${CACHE_REDIS_ADDR}"
+    password: "${CACHE_REDIS_PASSWORD}"
+    dial_timeout: 0.5s
+    read_timeout: 0.2s
+    write_timeout: 0.2s
 
 auth:
   access_token_secret: "${AUTH_ACCESS_TOKEN_SECRET}"
@@ -48,8 +57,8 @@ auth:
   login_account_burst: 5
   login_account_interval: 30s
 
-snowflake:
-  node_id: "${SNOWFLAKE_NODE_ID}"
+# Set snowflake.node_id explicitly to override SNOWFLAKE_NODE_ID (0 is valid).
+snowflake: {}
 
 trace:
   endpoint: http://otel-collector:4317
@@ -67,10 +76,6 @@ payment:
     alipay_root_cert_path: "${ALIPAY_ROOT_KEY_PATH}"
   wechat:
     enabled: "${PAYMENT_WECHAT_ENABLED}"
-    app_id: "${WECHAT_APP_ID}"
-    mch_id: "${WECHAT_MCH_ID}"
-    api_key: "${WECHAT_API_KEY}"
-    is_production: "${WECHAT_IS_PRODUCTION}"
   check_pay_job:
     initial_delay: 5s
     max_polls: 30

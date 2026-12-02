@@ -34,6 +34,7 @@ type paymentTestGateway struct {
 func (g *paymentTestGateway) Capabilities(PaymentMethod) (PaymentCapabilities, error) {
 	return g.capabilities, g.capabilitiesErr
 }
+func (*paymentTestGateway) ValidatePrepay(PaymentMethod, map[string]string) error { return nil }
 func (g *paymentTestGateway) Prepay(_ context.Context, req PaymentPrepayRequest) (*PaymentPrepayResult, error) {
 	if g.txActive != nil && *g.txActive {
 		panic("provider call executed in database transaction")
@@ -112,7 +113,7 @@ func (r *paymentTestRepo) GetActivePaymentByOrderMethod(context.Context, int64, 
 func (r *paymentTestRepo) GetPaymentByOutTradeNo(context.Context, string) (*PaymentDO, error) {
 	return r.payment, nil
 }
-func (r *paymentTestRepo) GetOrderExpiry(context.Context, int64) (time.Time, error) {
+func (r *paymentTestRepo) GetDatabaseTime(context.Context) (time.Time, error) {
 	return time.Time{}, nil
 }
 func (r *paymentTestRepo) BeginPaymentNotificationProcessing(context.Context, int64, string, string) (bool, error) {
@@ -132,6 +133,9 @@ func (r *paymentTestRepo) ApplyPayQuery(_ context.Context, _ CheckPayArgs, resul
 func (r *paymentTestRepo) MarkPayClosePending(context.Context, CheckPayArgs) error {
 	r.closePending = true
 	return nil
+}
+func (r *paymentTestRepo) MarkExpiredPayClosePending(context.Context, CheckPayArgs) error {
+	panic("API must never use the timeout close path")
 }
 func (r *paymentTestRepo) PreparePaymentRefund(_ context.Context, paymentID int64, outRefundNo string) (*PaymentDO, *PaymentRefund, error) {
 	if r.refund == nil {
@@ -180,27 +184,10 @@ func (r *orderTestRepo) GetOrderByUser(context.Context, int64, int64) (Order, er
 	return r.order, nil
 }
 func (r *orderTestRepo) HasOngoingOrders(context.Context, int64) (bool, error) { return false, nil }
-func (r *orderTestRepo) ListOngoingOrdersByUser(context.Context, int64, int32, int32) ([]Order, error) {
-	return nil, nil
-}
-func (r *orderTestRepo) ListOrdersByUser(context.Context, int64, int32, int32) ([]Order, error) {
-	return nil, nil
-}
-func (r *orderTestRepo) CountOrdersByUser(context.Context, int64) (int64, error) { return 0, nil }
-func (r *orderTestRepo) CountOngoingOrdersByUser(context.Context, int64) (int64, error) {
-	return 0, nil
+func (r *orderTestRepo) ListOrderPage(context.Context, ListOrdersReq) ([]Order, int64, error) {
+	return nil, 0, nil
 }
 func (r *orderTestRepo) CancelOrderByUser(context.Context, int64, int64) error { return nil }
-func (r *orderTestRepo) ListOrdersByMerchant(context.Context, int64, bool, int32, int32) ([]Order, error) {
-	return nil, nil
-}
-func (r *orderTestRepo) CountOrdersByMerchant(context.Context, int64, bool) (int64, error) {
-	return 0, nil
-}
-func (r *orderTestRepo) ListAllOrders(context.Context, bool, int32, int32) ([]Order, error) {
-	return nil, nil
-}
-func (r *orderTestRepo) CountAllOrders(context.Context, bool) (int64, error) { return 0, nil }
 
 type paymentTestTx struct{ active bool }
 

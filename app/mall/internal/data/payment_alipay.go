@@ -52,7 +52,8 @@ func (a *AlipayPaymentAdapter) providerAccount() string {
 
 type AlipayPaymentAdapter struct {
 	client                    *alipayv3.ClientV3
-	wapSigner                 *alipay.Client // v2 local signer; v3 WAP helper overrides product_code incorrectly
+	signer                    *alipay.Client // v2, used only for local APP/WAP signing
+	returnURLOrigins          map[string]struct{}
 	tradeRequester            alipayTradeRequester
 	notifyURL, publicCertPath string
 	expectedAppID             string
@@ -60,7 +61,7 @@ type AlipayPaymentAdapter struct {
 }
 
 func NewAlipayPaymentAdapter(client *alipayv3.ClientV3, logger log.Logger) *AlipayPaymentAdapter {
-	adapter := &AlipayPaymentAdapter{client: client, tradeRequester: client, notifyURL: notifyURLFromEnv("alipay"), log: log.NewHelper(logger)}
+	adapter := &AlipayPaymentAdapter{client: client, tradeRequester: client, log: log.NewHelper(logger)}
 	if client != nil {
 		adapter.expectedAppID = client.AppId
 	}
@@ -68,7 +69,7 @@ func NewAlipayPaymentAdapter(client *alipayv3.ClientV3, logger log.Logger) *Alip
 }
 
 func newAlipayPaymentAdapterForTest(client *alipayv3.ClientV3, requester alipayTradeRequester, logger log.Logger) *AlipayPaymentAdapter {
-	adapter := &AlipayPaymentAdapter{client: client, tradeRequester: requester, notifyURL: notifyURLFromEnv("alipay"), log: log.NewHelper(logger)}
+	adapter := &AlipayPaymentAdapter{client: client, tradeRequester: requester, log: log.NewHelper(logger)}
 	if client != nil {
 		adapter.expectedAppID = client.AppId
 	}
@@ -90,15 +91,32 @@ func (a *AlipayPaymentAdapter) Supports(method biz.PaymentMethod) bool {
 	return method.Provider == a.Provider() && (method.Product == "wap" || method.Product == "app")
 }
 
-func (a *AlipayPaymentAdapter) Capabilities(biz.PaymentMethod) biz.PaymentCapabilities {
-	return biz.PaymentCapabilities{SupportsNotify: true, RequiresPoll: false, SupportsClose: true, SupportsRefund: true}
+func (a *AlipayPaymentAdapter) Capabilities(biz.PaymentMethod) (biz.PaymentCapabilities, error) {
+	return biz.PaymentCapabilities{SupportsNotify: true, RequiresPoll: false, SupportsClose: true, SupportsRefund: true}, nil
+}
+
+func (a *AlipayPaymentAdapter) ValidatePrepay(method biz.PaymentMethod, extension map[string]string) error {
+	raw, ok := extension["return_url"]
+	if method.Product != "wap" || !ok {
+		return nil
+	}
+	u, err := paymentHTTPSURL(raw)
+	if err == nil {
+		if _, allowed := a.returnURLOrigins[paymentURLOrigin(u)]; allowed {
+			return nil
+		}
+	}
+	return errors.BadRequest("ALIPAY_RETURN_URL_INVALID", "return_url must be an allowed HTTPS URL")
 }
 
 func (a *AlipayPaymentAdapter) Prepay(ctx context.Context, req biz.PaymentPrepayRequest) (*biz.PaymentPrepayResult, error) {
-	if a.client == nil {
-		return nil, paymentProviderNotConfigured("alipay")
+	if a.client == nil || a.signer == nil {
+		return nil, paymentProviderNotConfigured("alipay local signer")
 	}
 	if err := validateCNYAmount(req.Amount, req.Currency); err != nil {
+		return nil, err
+	}
+	if err := a.ValidatePrepay(req.Method, req.Extension); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -115,22 +133,21 @@ func (a *AlipayPaymentAdapter) Prepay(ctx context.Context, req biz.PaymentPrepay
 	body := make(gopay.BodyMap)
 	body.Set("time_expire", deadline.In(time.FixedZone("CST", 8*60*60)).Format("2006-01-02 15:04:05"))
 	body.Set("subject", req.Description).Set("out_trade_no", req.OutTradeNo).Set("total_amount", fenToYuan(req.Amount))
-	if a.notifyURL != "" {
-		body.Set("notify_url", a.notifyURL)
-	}
+	// Copy the local-only signer so per-request public parameters never
+	// mutate shared state or enter biz_content.
+	signer := *a.signer
+	signer.NotifyUrl = a.notifyURL
 	var payload string
 	var actionType biz.PaymentActionType
 	var err error
 	switch req.Method.Product {
 	case "wap":
-		if a.wapSigner == nil {
-			return nil, paymentProviderNotConfigured("alipay wap signer")
-		}
-		payload, err = a.wapSigner.TradeWapPay(ctx, body)
+		signer.ReturnUrl = req.Extension["return_url"]
+		payload, err = signer.TradeWapPay(ctx, body)
 		actionType = biz.PaymentActionRedirect
 	case "app":
 		body.Set("product_code", "QUICK_MSECURITY_PAY")
-		payload, err = a.client.TradeAppPay(ctx, body)
+		payload, err = signer.TradeAppPay(ctx, body)
 		actionType = biz.PaymentActionInvoke
 	default:
 		return nil, biz.ErrPaymentProviderUnavailable

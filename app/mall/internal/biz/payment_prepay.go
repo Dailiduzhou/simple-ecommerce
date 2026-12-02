@@ -44,6 +44,9 @@ func (uc *paymentUsecase) PrepayForOrder(ctx context.Context, args PrepayForOrde
 	if len(description) > MaxPaymentDescriptionBytes {
 		return nil, ErrPaymentDescriptionTooLong
 	}
+	if err := uc.gateway.ValidatePrepay(method, args.Extension); err != nil {
+		return nil, err
+	}
 	outTradeNo := uc.idGen.GenerateString()
 	if err := validateOutTradeNo(outTradeNo); err != nil {
 		return nil, err

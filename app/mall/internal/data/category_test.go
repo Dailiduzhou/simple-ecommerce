@@ -74,7 +74,7 @@ func TestCategoryRepo_CreateCategory_InvalidatesListCache(t *testing.T) {
 
 	d := newTestData(t, mockQ, mr)
 	repo := NewCategoryRepo(d, log.DefaultLogger)
-	repo.setListCache(context.Background(), redisKey(categoryListCacheKey(0, 20, 0), "g", 0), []biz.Category{
+	repo.setListCache(context.Background(), versionedKeyForTest(t, d, redisKey(categoryListCacheKey(0, 20, 0), "g", 0)), []biz.Category{
 		{ID: 99, Name: "stale"},
 	})
 
@@ -116,7 +116,7 @@ func TestCategoryRepo_ListSubCategories_CacheHit(t *testing.T) {
 
 	d := newTestData(t, mockQ, mr)
 	repo := NewCategoryRepo(d, log.DefaultLogger)
-	repo.setListCache(context.Background(), redisKey(categoryListCacheKey(2, 20, 0), "g", 0), []biz.Category{
+	repo.setListCache(context.Background(), versionedKeyForTest(t, d, redisKey(categoryListCacheKey(2, 20, 0), "g", 0)), []biz.Category{
 		{ID: 3, ParentID: 2, Name: "cases", SortOrder: 1},
 	})
 
@@ -135,13 +135,13 @@ func TestCategoryRepo_UpdateCategory_InvalidatesParentListCache(t *testing.T) {
 
 	d := newTestData(t, mockQ, mr)
 	repo := NewCategoryRepo(d, log.DefaultLogger)
-	repo.setCache(context.Background(), redisKey("category", 3, "g", 0), &biz.Category{
+	repo.setCache(context.Background(), versionedKeyForTest(t, d, redisKey("category", 3, "g", 0)), &biz.Category{
 		ID:        3,
 		ParentID:  2,
 		Name:      "old",
 		SortOrder: 1,
 	})
-	repo.setListCache(context.Background(), redisKey(categoryListCacheKey(2, 20, 0), "g", 0), []biz.Category{
+	repo.setListCache(context.Background(), versionedKeyForTest(t, d, redisKey(categoryListCacheKey(2, 20, 0), "g", 0)), []biz.Category{
 		{ID: 99, ParentID: 2, Name: "stale"},
 	})
 
@@ -203,8 +203,8 @@ func TestCategoryRepo_DeleteCategory_ClearsCachesWhenUnused(t *testing.T) {
 
 	d := newTestData(t, mockQ, mr)
 	repo := NewCategoryRepo(d, log.DefaultLogger)
-	repo.setCache(context.Background(), redisKey("category", 3, "g", 0), &biz.Category{ID: 3, ParentID: 2, Name: "leaf"})
-	repo.setListCache(context.Background(), redisKey(categoryListCacheKey(2, 20, 0), "g", 0), []biz.Category{{ID: 3, ParentID: 2, Name: "stale"}})
+	repo.setCache(context.Background(), versionedKeyForTest(t, d, redisKey("category", 3, "g", 0)), &biz.Category{ID: 3, ParentID: 2, Name: "leaf"})
+	repo.setListCache(context.Background(), versionedKeyForTest(t, d, redisKey(categoryListCacheKey(2, 20, 0), "g", 0)), []biz.Category{{ID: 3, ParentID: 2, Name: "stale"}})
 
 	// One statement performs the dependency checks and the delete.
 	mockQ.EXPECT().
@@ -218,9 +218,9 @@ func TestCategoryRepo_DeleteCategory_ClearsCachesWhenUnused(t *testing.T) {
 	// generation a reader consults has advanced past them.
 	ctx := context.Background()
 	for _, key := range []string{categoryGenerationKey(3), categoryListGenerationKey} {
-		assert.Equal(t, "1", d.rdb.Get(ctx, key).Val(), key)
+		assert.Equal(t, "1", d.rdb.Get(ctx, cacheGenerationStorageKey(key)).Val(), key)
 	}
-	assert.Equal(t, int64(0), d.rdb.Exists(ctx, redisKey("category", 3, "g", 1)).Val())
+	assert.Equal(t, int64(0), d.rdb.Exists(ctx, versionedKeyForTest(t, d, redisKey("category", 3, "g", 1))).Val())
 }
 
 // Refusing to delete a category that still has children or products is the
@@ -240,7 +240,7 @@ func TestCategoryRepo_DeleteCategory_RefusesWhenReferenced(t *testing.T) {
 	d := newTestData(t, mockQ, mr)
 	repo := NewCategoryRepo(d, log.DefaultLogger)
 	require.ErrorIs(t, repo.DeleteCategory(ctx, 3), biz.ErrCategoryHasChildren)
-	assert.Equal(t, int64(0), d.rdb.Exists(ctx, categoryGenerationKey(3)).Val(), "a refused delete must not invalidate caches")
+	assert.Equal(t, int64(0), d.rdb.Exists(ctx, cacheGenerationStorageKey(categoryGenerationKey(3))).Val(), "a refused delete must not invalidate caches")
 }
 
 func TestCategoryRepo_DeleteCategory_RefusesWhenProductsReferenceIt(t *testing.T) {

@@ -1,12 +1,14 @@
 package data
 
 import (
+	"context"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/biz"
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/conf"
+	"github.com/go-kratos/kratos/v2/errors"
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/stretchr/testify/require"
 )
@@ -22,7 +24,7 @@ func TestNewPaymentAdapters_AllProvidersOptional(t *testing.T) {
 }
 
 func TestPaymentNotificationVerificationFailsClosedWithoutConfiguration(t *testing.T) {
-	wechat := NewWechatPaymentAdapter(nil, log.DefaultLogger)
+	wechat := &WechatPaymentAdapter{}
 	_, err := wechat.ParseAndVerifyNotification(httptest.NewRequest("POST", "/", strings.NewReader("<xml/>")))
 	require.Error(t, err)
 	alipay := NewAlipayPaymentAdapter(nil, log.DefaultLogger)
@@ -30,9 +32,45 @@ func TestPaymentNotificationVerificationFailsClosedWithoutConfiguration(t *testi
 	require.Error(t, err)
 }
 
-func TestNewPaymentAdapters_EnabledIncompleteProviderFailsStartup(t *testing.T) {
-	_, err := NewPaymentAdapters(&conf.Payment{Wechat: &conf.Wechat{Enabled: true, AppId: "app"}}, log.DefaultLogger)
-	require.ErrorContains(t, err, "enabled")
+func TestNewPaymentAdaptersRejectsProductionAndMissingCallback(t *testing.T) {
+	t.Setenv(EnvPaymentCallbackBaseURL, "")
+	for _, tc := range []struct {
+		production        bool
+		notify, wantError string
+	}{
+		{true, "https://merchant.example/notify", "only supports sandbox"},
+		{false, "", "requires an HTTPS notification URL"},
+		{false, "http://merchant.example/notify", "requires an HTTPS notification URL"},
+		{false, "https://merchant.example/notify", "required key or certificate"},
+	} {
+		t.Setenv(EnvAlipayNotifyURL, tc.notify)
+		_, err := NewPaymentAdapters(&conf.Payment{Alipay: &conf.Alipay{Enabled: true, IsProduction: tc.production}}, log.DefaultLogger)
+		require.ErrorContains(t, err, tc.wantError)
+	}
+}
+
+func TestWechatEnabledRegistersOnlyStub(t *testing.T) {
+	for _, config := range []*conf.Wechat{
+		{Enabled: true}, {Enabled: true, IsProduction: true, AppId: "app", MchId: "merchant", ApiKey: "test-only"},
+	} {
+		adapters, err := NewPaymentAdapters(&conf.Payment{Wechat: config}, log.DefaultLogger)
+		require.NoError(t, err)
+		require.Len(t, adapters, 1)
+		require.IsType(t, &WechatPaymentAdapter{}, adapters[0])
+		gateway := biz.NewPaymentGateway(adapters)
+		method := biz.PaymentMethod{Provider: "wechat", Product: "native"}
+		ctx := context.Background()
+		_, err = gateway.Capabilities(method)
+		require.Equal(t, "WECHAT_PAYMENT_NOT_IMPLEMENTED", errors.Reason(err))
+		_, err = gateway.Prepay(ctx, biz.PaymentPrepayRequest{Method: method})
+		require.Equal(t, "WECHAT_PAYMENT_NOT_IMPLEMENTED", errors.Reason(err))
+		_, err = gateway.Query(ctx, biz.PaymentQueryRequest{Method: method})
+		require.Equal(t, "WECHAT_PAYMENT_NOT_IMPLEMENTED", errors.Reason(err))
+		_, err = gateway.Close(ctx, biz.PaymentCloseRequest{Method: method})
+		require.Equal(t, "WECHAT_PAYMENT_NOT_IMPLEMENTED", errors.Reason(err))
+		_, err = gateway.Refund(ctx, biz.PaymentRefundRequest{Method: method})
+		require.Equal(t, "WECHAT_PAYMENT_NOT_IMPLEMENTED", errors.Reason(err))
+	}
 }
 
 func TestPaymentActionIsProviderNeutralJSON(t *testing.T) {
@@ -42,19 +80,23 @@ func TestPaymentActionIsProviderNeutralJSON(t *testing.T) {
 }
 
 func TestPaymentAdaptersExposeCapabilitiesByMethod(t *testing.T) {
-	wechat := NewWechatPaymentAdapter(nil, log.DefaultLogger)
+	wechat := &WechatPaymentAdapter{}
 	require.True(t, wechat.Supports(biz.PaymentMethod{Provider: "wechat", Product: "native"}))
 	require.False(t, wechat.Supports(biz.PaymentMethod{Provider: "alipay", Product: "wap"}))
-	require.True(t, wechat.Capabilities(biz.PaymentMethod{}).RequiresPoll)
+	caps, err := wechat.Capabilities(biz.PaymentMethod{})
+	require.ErrorIs(t, err, errWechatNotImplemented)
+	require.Equal(t, biz.PaymentCapabilities{}, caps)
 
 	alipay := NewAlipayPaymentAdapter(nil, log.DefaultLogger)
 	require.True(t, alipay.Supports(biz.PaymentMethod{Provider: "alipay", Product: "app"}))
-	require.False(t, alipay.Capabilities(biz.PaymentMethod{}).RequiresPoll)
+	caps, err = alipay.Capabilities(biz.PaymentMethod{})
+	require.NoError(t, err)
+	require.False(t, caps.RequiresPoll)
 }
 
 func TestPaymentAdaptersOwnProviderAcknowledgements(t *testing.T) {
-	wechat := NewWechatPaymentAdapter(nil, log.DefaultLogger)
-	require.Contains(t, string(wechat.NotificationAck(true).Body), "SUCCESS")
+	wechat := &WechatPaymentAdapter{}
+	require.Contains(t, string(wechat.NotificationAck(true).Body), "FAIL")
 	require.Contains(t, string(wechat.NotificationAck(false).Body), "FAIL")
 
 	alipay := NewAlipayPaymentAdapter(nil, log.DefaultLogger)

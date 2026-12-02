@@ -3,10 +3,13 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/conf"
+	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/data"
 	"github.com/go-kratos/kratos/v2/config"
 	"github.com/go-kratos/kratos/v2/config/env"
 	"github.com/go-kratos/kratos/v2/config/file"
@@ -47,6 +50,29 @@ func TestExampleConfigurationLoadsEnvironmentWithoutCoercingSecrets(t *testing.T
 	t.Setenv("STORAGE_PUBLIC_USE_TLS", "invalid")
 	_, e = load()
 	require.ErrorContains(t, e, "storage.public_use_tls must be a boolean")
+}
+
+func TestSnowflakeNodeYAMLBounds(t *testing.T) {
+	t.Setenv(data.EnvSnowflakeNodeID, "not-a-number")
+	for _, node := range []int32{0, 1023, 1024, -1} {
+		t.Run(fmt.Sprint(node), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(fmt.Sprintf("snowflake:\n  node_id: %d\n", node)), 0600))
+			c := config.New(config.WithSource(file.NewSource(path)))
+			defer c.Close()
+			require.NoError(t, c.Load())
+			var bc conf.Bootstrap
+			require.NoError(t, scanBootstrap(c, &bc))
+			require.NotNil(t, bc.Snowflake.NodeId)
+			require.Equal(t, node, bc.Snowflake.GetNodeId())
+			_, err := data.NewSnowflakeIDGenerator(bc.Snowflake)
+			if node < 0 || node > 1023 {
+				require.ErrorContains(t, err, "out of range")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
 }
 
 // New bool config fields must not require a hand-kept normalization list: this
