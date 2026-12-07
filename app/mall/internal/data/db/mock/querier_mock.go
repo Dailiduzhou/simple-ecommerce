@@ -316,6 +316,21 @@ func (mr *MockQuerierMockRecorder) CountProductsByCategory(ctx, arg interface{})
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountProductsByCategory", reflect.TypeOf((*MockQuerier)(nil).CountProductsByCategory), ctx, arg)
 }
 
+// CountShippingAddressesByUser mocks base method.
+func (m *MockQuerier) CountShippingAddressesByUser(ctx context.Context, userID int64) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountShippingAddressesByUser", ctx, userID)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountShippingAddressesByUser indicates an expected call of CountShippingAddressesByUser.
+func (mr *MockQuerierMockRecorder) CountShippingAddressesByUser(ctx, userID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountShippingAddressesByUser", reflect.TypeOf((*MockQuerier)(nil).CountShippingAddressesByUser), ctx, userID)
+}
+
 // CountSubCategories mocks base method.
 func (m *MockQuerier) CountSubCategories(ctx context.Context, parentID pgtype.Int8) (int64, error) {
 	m.ctrl.T.Helper()

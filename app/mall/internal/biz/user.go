@@ -19,7 +19,14 @@ import (
 	"github.com/go-kratos/kratos/v2/log"
 )
 
-var ErrShippingAddressNotFound = mallv1.ErrorShippingAddressNotFound("shipping address not found")
+var (
+	// MaxShippingAddressesPerUser caps the address book: each new row writes an
+	// outbox record and advances two cache generations, so the write has to be
+	// bounded per account, not only rate limited.
+	MaxShippingAddressesPerUser int64 = 20
+	ErrShippingAddressNotFound        = mallv1.ErrorShippingAddressNotFound("shipping address not found")
+	ErrShippingAddressLimit           = errors.BadRequest("SHIPPING_ADDRESS_LIMIT_EXCEEDED", "at most 20 shipping addresses are allowed per user")
+)
 
 type UserRepo interface {
 	CreateUser(ctx context.Context, nickname, phoneHash, phoneEncrypt, passwordHash string) (*User, error)

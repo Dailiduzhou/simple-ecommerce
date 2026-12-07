@@ -30,6 +30,7 @@ func RateLimitCategory(operation string) string {
 	case mediav1.OperationMediaCreateImageUpload, mediav1.OperationMediaCompleteImageUpload:
 		return "uploads"
 	case userv1.OperationUserRecordProductView, userv1.OperationUserDeleteBrowsingHistoryItem, userv1.OperationUserClearBrowsingHistory,
+		userv1.OperationUserCreateShippingAddress,
 		communityv1.OperationCommunityLikePost, communityv1.OperationCommunityUnlikePost, communityv1.OperationCommunityDeletePost, communityv1.OperationCommunityDeleteComment:
 		return "interactions"
 	case userv1.OperationUserLogin, userv1.OperationUserRegister, userv1.OperationUserRefreshToken, userv1.OperationUserChangePassword:

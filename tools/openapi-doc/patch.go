@@ -46,7 +46,7 @@ Authorization: Bearer <access_token>（HS256 JWT）。需要管理员角色的�
 413 和 text/plain 的 request body too large，不会进入业务逻辑。
 
 ## 写入限流
-下单、发帖/改帖、评论、上传、点赞、删除帖子和浏览记录等写操作，以及
+下单、发帖/改帖、评论、上传、新增收货地址、点赞、删除帖子和浏览记录等写操作，以及
 登录/注册/刷新令牌/改密，按 Redis 固定窗口限流；超限返回 429 RATE_LIMITED。
 限流存储不可用时，认证与下单始终返回 503 RATE_LIMIT_UNAVAILABLE，
 其余写操作按 rate_limit_fail_open 配置决定是否放行。读取接口不经过限流。

@@ -34,6 +34,10 @@ FROM shipping_addresses
 WHERE user_id = $1
 ORDER BY is_default DESC, id DESC LIMIT $2 OFFSET $3;
 
+-- name: CountShippingAddressesByUser :one
+-- Read under LockUserForAddress so the per-user cap cannot be raced.
+SELECT COUNT(*) FROM shipping_addresses WHERE user_id = $1;
+
 -- name: GetShippingAddressForSnapshot :one
 -- Prevent update/delete until the order has copied this exact address row.
 SELECT * FROM shipping_addresses WHERE id=$1 AND user_id=$2 FOR SHARE;

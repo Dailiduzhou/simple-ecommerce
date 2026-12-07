@@ -12,6 +12,7 @@ import (
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/golang/mock/gomock"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 )
 
@@ -100,6 +101,36 @@ func TestSetDefaultShippingAddressZeroRowsReturnsErrorWithoutInvalidation(t *tes
 	for _, key := range []string{shippingAddressGenerationKey(2, 8), shippingAddressGenerationKey(2, 9), shippingAddressListGenerationKey(2)} {
 		require.Zero(t, d.rdb.Exists(context.Background(), cacheGenerationStorageKey(key)).Val(), "failed writes must not invalidate %s", key)
 	}
+}
+
+func TestCreateShippingAddressLocksUserBeforeCounting(t *testing.T) {
+	q := mockdb.NewMockQuerier(gomock.NewController(t))
+	gomock.InOrder(
+		q.EXPECT().LockUserForAddress(gomock.Any(), int64(2)).Return(int64(2), nil),
+		q.EXPECT().CountShippingAddressesByUser(gomock.Any(), int64(2)).Return(int64(0), nil),
+		q.EXPECT().CreateShippingAddress(gomock.Any(), db.CreateShippingAddressParams{UserID: 2, ReceiverName: "receiver", ReceiverPhoneHash: "hash", ReceiverPhoneEncrypt: "cipher", Province: "p", City: "c", District: "d", DetailAddress: "detail", AddressTag: pgtype.Text{}}).Return(db.ShippingAddress{ID: 9, UserID: 2}, nil),
+	)
+	d := newTestData(t, q, miniredis.RunT(t))
+	repo := NewShippingAddressRepo(d, testTxManager{q: q}, log.DefaultLogger)
+	address, err := repo.CreateShippingAddress(context.Background(), 2, "receiver", "hash", "cipher", "p", "c", "d", "detail", "", false)
+	require.NoError(t, err)
+	require.Equal(t, int64(9), address.ID)
+	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey(shippingAddressListGenerationKey(2))).Val())
+}
+
+// The count is read under the same user lock as default switches and deletes,
+// so concurrent creates cannot all pass the cap at once.
+func TestCreateShippingAddressEnforcesPerUserCap(t *testing.T) {
+	q := mockdb.NewMockQuerier(gomock.NewController(t))
+	gomock.InOrder(
+		q.EXPECT().LockUserForAddress(gomock.Any(), int64(2)).Return(int64(2), nil),
+		q.EXPECT().CountShippingAddressesByUser(gomock.Any(), int64(2)).Return(biz.MaxShippingAddressesPerUser, nil),
+	)
+	d := newTestData(t, q, miniredis.RunT(t))
+	repo := NewShippingAddressRepo(d, testTxManager{q: q}, log.DefaultLogger)
+	_, err := repo.CreateShippingAddress(context.Background(), 2, "receiver", "hash", "cipher", "p", "c", "d", "detail", "", true)
+	require.ErrorIs(t, err, biz.ErrShippingAddressLimit)
+	require.Zero(t, d.rdb.Exists(context.Background(), cacheGenerationStorageKey(shippingAddressListGenerationKey(2))).Val(), "a refused write must not invalidate caches")
 }
 
 // UPDATE ... RETURNING that matches no row used to surface pgx.ErrNoRows as a

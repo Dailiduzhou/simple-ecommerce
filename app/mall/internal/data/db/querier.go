@@ -37,6 +37,8 @@ type Querier interface {
 	CountOrdersByUser(ctx context.Context, userID int64) (int64, error)
 	CountProducts(ctx context.Context, arg CountProductsParams) (int64, error)
 	CountProductsByCategory(ctx context.Context, arg CountProductsByCategoryParams) (int64, error)
+	// Read under LockUserForAddress so the per-user cap cannot be raced.
+	CountShippingAddressesByUser(ctx context.Context, userID int64) (int64, error)
 	CountSubCategories(ctx context.Context, parentID pgtype.Int8) (int64, error)
 	CreateCategory(ctx context.Context, arg CreateCategoryParams) (Category, error)
 	CreateComment(ctx context.Context, arg CreateCommentParams) (CreateCommentRow, error)
