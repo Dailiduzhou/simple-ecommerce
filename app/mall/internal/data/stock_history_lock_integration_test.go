@@ -37,6 +37,28 @@ func (tx stockHistoryLockTx) InTx(ctx context.Context, fn func(context.Context) 
 	})
 }
 
+// The view takes only the user FK lock. Report its backend pid before the
+// history upsert blocks on the product row the stock writer holds.
+type stockHistoryViewQuerier struct{ orderUserLockQuerier }
+
+func (q stockHistoryViewQuerier) LockUserForReference(ctx context.Context, id int64) (int64, error) {
+	q.barrier.deletePID <- q.tx.Conn().PgConn().PID()
+	return q.Querier.LockUserForReference(ctx, id)
+}
+
+type stockHistoryViewTx struct {
+	biz.TxManager
+	barrier *orderUserLockBarrier
+}
+
+func (tx stockHistoryViewTx) InTx(ctx context.Context, fn func(context.Context) error) error {
+	return tx.TxManager.InTx(ctx, func(ctx context.Context) error {
+		pgTx := pgTxFromContext(ctx)
+		q := stockHistoryViewQuerier{orderUserLockQuerier{querierFromContext(ctx, nil), pgTx, tx.barrier}}
+		return fn(WithQuerier(ctx, q, pgTx))
+	})
+}
+
 func TestStockAdjustmentAndProductViewDoNotDeadlockIntegration(t *testing.T) {
 	f := newCorrectnessFixture(t)
 	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
@@ -46,7 +68,7 @@ func TestStockAdjustmentAndProductViewDoNotDeadlockIntegration(t *testing.T) {
 	var workers sync.WaitGroup
 	defer func() { release(); cancel(); workers.Wait() }()
 	products := NewProductRepo(f.data, stockHistoryLockTx{f.tx, barrier}, log.DefaultLogger)
-	history := NewBrowsingHistoryRepo(f.data, orderUserLockTx{f.tx, barrier}, biz.CommunityPolicy{})
+	history := NewBrowsingHistoryRepo(f.data, stockHistoryViewTx{f.tx, barrier}, biz.CommunityPolicy{})
 	adjusted, viewed := make(chan error, 1), make(chan error, 1)
 	workers.Go(func() {
 		_, err := products.AdjustStock(ctx, biz.StockAdjustmentInput{ProductID: f.productID, ActorID: f.userID, Delta: 1, Reason: "restock", IdempotencyKey: "history-overlap"})
@@ -69,8 +91,10 @@ func TestStockAdjustmentAndProductViewDoNotDeadlockIntegration(t *testing.T) {
 		err := f.pool.QueryRow(ctx, `SELECT cardinality(pg_blocking_pids($1)) > 0`, int32(pid)).Scan(&blocked)
 		return err == nil && blocked
 	}, 3*time.Second, 10*time.Millisecond)
-	// Previously the view held the user row while waiting for this product;
-	// releasing the writer then deadlocked at the stock-adjustment actor FK.
+	// The view holds only the user FK lock (FOR KEY SHARE) while it waits for
+	// this product, which the writer locked FOR UPDATE. Releasing the writer
+	// lets its stock_adjustments actor FK lock coexist with that share lock:
+	// no deadlock, where the earlier FOR UPDATE on the user row deadlocked.
 	release()
 	for _, done := range []chan error{adjusted, viewed} {
 		select {

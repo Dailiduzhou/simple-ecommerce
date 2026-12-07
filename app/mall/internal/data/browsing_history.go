@@ -21,10 +21,17 @@ func NewBrowsingHistoryRepo(d *Data, tx biz.TxManager, p biz.CommunityPolicy) *B
 	return &BrowsingHistoryRepo{d, tx, p}
 }
 
+// A history write takes only the user FK lock: it keeps account deletion (which
+// locks the user row for update) from racing the insert, without serializing
+// the same user's history writes against each other or against their posts
+// and comments.
 func (r *BrowsingHistoryRepo) write(ctx context.Context, uid int64, fn func(context.Context, db.Querier) error) error {
 	return r.tx.InTx(ctx, func(ctx context.Context) error {
 		q := r.data.DB(ctx)
-		if e := lockCommunityUser(ctx, q, uid); e != nil {
+		if _, e := q.LockUserForReference(ctx, uid); e != nil {
+			if errors.Is(e, pgx.ErrNoRows) {
+				return userv1.ErrorUnauthorized("user no longer exists")
+			}
 			return e
 		}
 		return fn(ctx, q)
