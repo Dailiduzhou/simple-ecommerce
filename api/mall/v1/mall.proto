@@ -49,6 +49,7 @@ service Mall {
       body: "*"
     };
   }
+  // Off-shelf products are visible only to their owning merchant and administrators; other callers receive PRODUCT_NOT_FOUND.
   rpc GetProduct (GetProductRequest) returns (Product) {
     option (google.api.http) = {
       get: "/v1/products/{id}"

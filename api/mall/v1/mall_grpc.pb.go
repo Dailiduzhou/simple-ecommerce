@@ -52,6 +52,7 @@ type MallClient interface {
 	DeleteCategory(ctx context.Context, in *DeleteCategoryRequest, opts ...grpc.CallOption) (*DeleteCategoryReply, error)
 	// Products
 	CreateProduct(ctx context.Context, in *CreateProductRequest, opts ...grpc.CallOption) (*Product, error)
+	// Off-shelf products are visible only to their owning merchant and administrators; other callers receive PRODUCT_NOT_FOUND.
 	GetProduct(ctx context.Context, in *GetProductRequest, opts ...grpc.CallOption) (*Product, error)
 	ListProducts(ctx context.Context, in *ListProductsRequest, opts ...grpc.CallOption) (*ListProductsReply, error)
 	UpdateProduct(ctx context.Context, in *UpdateProductRequest, opts ...grpc.CallOption) (*Product, error)
@@ -269,6 +270,7 @@ type MallServer interface {
 	DeleteCategory(context.Context, *DeleteCategoryRequest) (*DeleteCategoryReply, error)
 	// Products
 	CreateProduct(context.Context, *CreateProductRequest) (*Product, error)
+	// Off-shelf products are visible only to their owning merchant and administrators; other callers receive PRODUCT_NOT_FOUND.
 	GetProduct(context.Context, *GetProductRequest) (*Product, error)
 	ListProducts(context.Context, *ListProductsRequest) (*ListProductsReply, error)
 	UpdateProduct(context.Context, *UpdateProductRequest) (*Product, error)

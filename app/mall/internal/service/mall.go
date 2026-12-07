@@ -38,12 +38,13 @@ func (s *MallService) CreateProduct(ctx context.Context, req *pb.CreateProductRe
 }
 
 func (s *MallService) GetProduct(ctx context.Context, req *pb.GetProductRequest) (*pb.Product, error) {
-	p, err := s.productUc.GetProduct(ctx, req.Id)
+	actor, err := authenticatedActor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if p == nil {
-		return nil, pb.ErrorProductNotFound("product %d not found", req.Id)
+	p, err := s.productUc.GetProduct(ctx, actor, req.Id)
+	if err != nil {
+		return nil, err
 	}
 	return toProtoProduct(p)
 }

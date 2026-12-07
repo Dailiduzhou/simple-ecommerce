@@ -94,7 +94,7 @@ type ProductUsecase interface {
 	// CreateProduct: an administrator must name the owning merchant; a merchant
 	// always creates for themselves.
 	CreateProduct(ctx context.Context, actor Actor, merchantID, categoryID int64, name string, priceStr string, discountStr string, stock int32, status int16, coverImage string, mediaAssets []MediaInfo, descrption string) (*Product, error)
-	GetProduct(ctx context.Context, id int64) (*Product, error)
+	GetProduct(ctx context.Context, actor Actor, id int64) (*Product, error)
 	ListProducts(ctx context.Context, merchantID, categoryID int64, pageSize int32, page int32) ([]Product, int32, error)
 	UpdateProduct(ctx context.Context, actor Actor, id int64, categoryID int64, name string, priceStr string, discountStr string, coverImage string, mediaAssets []MediaInfo, descrption string) (*Product, error)
 	AdjustStock(context.Context, Actor, StockAdjustmentInput) (*StockAdjustment, error)
@@ -172,8 +172,17 @@ func (uc *productUsecase) CreateProduct(ctx context.Context, actor Actor, mercha
 	return uc.repo.CreateProduct(ctx, merchantID, categoryID, name, price, discount, stock, status, cover, mediaAssets, descrption)
 }
 
-func (uc *productUsecase) GetProduct(ctx context.Context, id int64) (*Product, error) {
-	return uc.repo.GetProduct(ctx, id)
+func (uc *productUsecase) GetProduct(ctx context.Context, actor Actor, id int64) (*Product, error) {
+	// Cache invalidation is eventually consistent on failure. Decide visibility
+	// using the authoritative row, not a potentially stale on-shelf snapshot.
+	product, err := uc.repo.GetProductForManagement(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if product == nil || (ProductStatus(product.Status) != ProductOnShelf && !actor.CanManageMerchant(product.MerchantID)) {
+		return nil, ErrProductNotFound
+	}
+	return product, nil
 }
 
 func (uc *productUsecase) ListProducts(ctx context.Context, merchantID, categoryID int64, pageSize int32, page int32) ([]Product, int32, error) {

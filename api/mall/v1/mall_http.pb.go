@@ -51,6 +51,7 @@ type MallHTTPServer interface {
 	DeleteEvent(context.Context, *DeleteEventRequest) (*DeleteEventReply, error)
 	DeleteProduct(context.Context, *DeleteProductRequest) (*DeleteProductReply, error)
 	GetEvent(context.Context, *GetEventRequest) (*Event, error)
+	// GetProduct Off-shelf products are visible only to their owning merchant and administrators; other callers receive PRODUCT_NOT_FOUND.
 	GetProduct(context.Context, *GetProductRequest) (*Product, error)
 	// GetTodayWellness 今日养生卡片：需要登录，仅返回北京时间当天的通用节气建议。
 	GetTodayWellness(context.Context, *GetTodayWellnessRequest) (*TodayWellnessReply, error)
@@ -501,6 +502,7 @@ type MallHTTPClient interface {
 	DeleteEvent(ctx context.Context, req *DeleteEventRequest, opts ...http.CallOption) (rsp *DeleteEventReply, err error)
 	DeleteProduct(ctx context.Context, req *DeleteProductRequest, opts ...http.CallOption) (rsp *DeleteProductReply, err error)
 	GetEvent(ctx context.Context, req *GetEventRequest, opts ...http.CallOption) (rsp *Event, err error)
+	// GetProduct Off-shelf products are visible only to their owning merchant and administrators; other callers receive PRODUCT_NOT_FOUND.
 	GetProduct(ctx context.Context, req *GetProductRequest, opts ...http.CallOption) (rsp *Product, err error)
 	// GetTodayWellness 今日养生卡片：需要登录，仅返回北京时间当天的通用节气建议。
 	GetTodayWellness(ctx context.Context, req *GetTodayWellnessRequest, opts ...http.CallOption) (rsp *TodayWellnessReply, err error)
@@ -630,6 +632,7 @@ func (c *MallHTTPClientImpl) GetEvent(ctx context.Context, in *GetEventRequest, 
 	return &out, nil
 }
 
+// GetProduct Off-shelf products are visible only to their owning merchant and administrators; other callers receive PRODUCT_NOT_FOUND.
 func (c *MallHTTPClientImpl) GetProduct(ctx context.Context, in *GetProductRequest, opts ...http.CallOption) (*Product, error) {
 	var out Product
 	pattern := "/v1/products/{id}"
