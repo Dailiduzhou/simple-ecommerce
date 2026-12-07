@@ -2842,3 +2842,18 @@ func (mr *MockQuerierMockRecorder) UpdateUserRole(ctx, arg interface{}) *gomock.
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateUserRole", reflect.TypeOf((*MockQuerier)(nil).UpdateUserRole), ctx, arg)
 }
+
+// UpsertOpenReconciliationFailure mocks base method.
+func (m *MockQuerier) UpsertOpenReconciliationFailure(ctx context.Context, arg db.UpsertOpenReconciliationFailureParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpsertOpenReconciliationFailure", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpsertOpenReconciliationFailure indicates an expected call of UpsertOpenReconciliationFailure.
+func (mr *MockQuerierMockRecorder) UpsertOpenReconciliationFailure(ctx, arg interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertOpenReconciliationFailure", reflect.TypeOf((*MockQuerier)(nil).UpsertOpenReconciliationFailure), ctx, arg)
+}

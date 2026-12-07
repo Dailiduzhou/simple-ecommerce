@@ -387,6 +387,12 @@ CREATE TABLE payment_reconciliation_failures (
 CREATE UNIQUE INDEX idx_payment_reconciliation_failures_job
   ON payment_reconciliation_failures(river_job_id)
   WHERE river_job_id IS NOT NULL;
+-- Failures without a River job (a retried callback whose amount or currency
+-- does not match) keep one open row per payment and reason instead of one per
+-- retry, so the review queue counts cases rather than provider attempts.
+CREATE UNIQUE INDEX idx_payment_reconciliation_failures_open_reason
+  ON payment_reconciliation_failures(payment_id, reason)
+  WHERE river_job_id IS NULL AND resolved_at IS NULL;
 CREATE INDEX idx_payment_reconciliation_failures_open
   ON payment_reconciliation_failures(payment_id)
   WHERE resolved_at IS NULL;

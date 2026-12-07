@@ -48,10 +48,10 @@ func TestApplyPayQuery_AmountMismatchPersistsReconciliationWithoutSuccess(t *tes
 	q.EXPECT().GetOrderForUpdate(gomock.Any(), int64(2)).Return(db.Order{ID: 2, UserID: 3, Status: biz.OrderStatusPendingPayment}, nil)
 	q.EXPECT().ListPaymentsByOrderForUpdate(gomock.Any(), int64(2)).Return([]db.Payment{payment}, nil)
 	q.EXPECT().RequirePaymentReconciliation(gomock.Any(), gomock.Any()).Return(reconciled, nil)
-	q.EXPECT().CreatePaymentReconciliationFailure(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, args db.CreatePaymentReconciliationFailureParams) (db.PaymentReconciliationFailure, error) {
+	q.EXPECT().UpsertOpenReconciliationFailure(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, args db.UpsertOpenReconciliationFailureParams) (int64, error) {
 		require.Contains(t, args.LastError, "amount")
 		require.Equal(t, "amount_mismatch", args.Reason)
-		return db.PaymentReconciliationFailure{}, nil
+		return 1, nil
 	})
 	q.EXPECT().GetOrder(gomock.Any(), int64(2)).Return(db.Order{ID: 2, UserID: 3}, nil)
 	d := newTestData(t, q, redisServer)
@@ -94,9 +94,9 @@ func TestApplyPayQuery_LateSuccessMovesClosedPaymentToReconciliation(t *testing.
 	q.EXPECT().ListPaymentsByOrderForUpdate(gomock.Any(), int64(2)).Return([]db.Payment{payment}, nil)
 	q.EXPECT().RecordPaymentSuccess(gomock.Any(), gomock.Any()).Return(succeeded, nil)
 	q.EXPECT().RequirePaymentReconciliation(gomock.Any(), gomock.Any()).Return(reconciled, nil)
-	q.EXPECT().CreatePaymentReconciliationFailure(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, args db.CreatePaymentReconciliationFailureParams) (db.PaymentReconciliationFailure, error) {
+	q.EXPECT().UpsertOpenReconciliationFailure(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, args db.UpsertOpenReconciliationFailureParams) (int64, error) {
 		require.Equal(t, "late_success_after_cancel", args.Reason)
-		return db.PaymentReconciliationFailure{}, nil
+		return 1, nil
 	})
 	q.EXPECT().GetOrder(gomock.Any(), int64(2)).Return(db.Order{ID: 2, UserID: 3, Status: biz.OrderStatusCancelled}, nil)
 	d := newTestData(t, q, redisServer)
@@ -142,9 +142,9 @@ func TestApplyPayQuery_DuplicateSuccessRecordsFactAndRequiresReconciliation(t *t
 	q.EXPECT().ListPaymentsByOrderForUpdate(gomock.Any(), int64(2)).Return([]db.Payment{payment, other}, nil)
 	q.EXPECT().RecordPaymentSuccess(gomock.Any(), gomock.Any()).Return(succeeded, nil)
 	q.EXPECT().RequirePaymentReconciliation(gomock.Any(), gomock.Any()).Return(reconciled, nil)
-	q.EXPECT().CreatePaymentReconciliationFailure(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, args db.CreatePaymentReconciliationFailureParams) (db.PaymentReconciliationFailure, error) {
+	q.EXPECT().UpsertOpenReconciliationFailure(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, args db.UpsertOpenReconciliationFailureParams) (int64, error) {
 		require.Equal(t, "duplicate_success", args.Reason)
-		return db.PaymentReconciliationFailure{}, nil
+		return 1, nil
 	})
 	q.EXPECT().GetOrder(gomock.Any(), int64(2)).Return(db.Order{ID: 2, UserID: 3}, nil)
 	d := newTestData(t, q, redisServer)
@@ -216,10 +216,10 @@ func TestOrderExpiry_RefundedPaymentOnPendingOrderRequiresReconciliation(t *test
 		reconciled.ReconciliationStatus = biz.ReconciliationStatusRequired
 		return reconciled, nil
 	})
-	q.EXPECT().CreatePaymentReconciliationFailure(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, args db.CreatePaymentReconciliationFailureParams) (db.PaymentReconciliationFailure, error) {
+	q.EXPECT().UpsertOpenReconciliationFailure(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, args db.UpsertOpenReconciliationFailureParams) (int64, error) {
 		require.Equal(t, "refunded_on_pending_order", args.Reason)
 		require.Equal(t, "wechat", args.Provider)
-		return db.PaymentReconciliationFailure{}, nil
+		return 1, nil
 	})
 	d := newTestData(t, q, redisServer)
 	repo := NewOrderExpiryRepo(d, testTxManager{q: q}, nil, log.DefaultLogger)
@@ -292,9 +292,9 @@ func TestApplyPayQuery_RefundWithoutLocalRecordRequiresReconciliation(t *testing
 		require.Equal(t, "provider_side_refund", args.ReconciliationReason.String)
 		return reconciled, nil
 	})
-	q.EXPECT().CreatePaymentReconciliationFailure(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, args db.CreatePaymentReconciliationFailureParams) (db.PaymentReconciliationFailure, error) {
+	q.EXPECT().UpsertOpenReconciliationFailure(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, args db.UpsertOpenReconciliationFailureParams) (int64, error) {
 		require.Equal(t, "provider_side_refund", args.Reason)
-		return db.PaymentReconciliationFailure{}, nil
+		return 1, nil
 	})
 	q.EXPECT().GetOrder(gomock.Any(), int64(2)).Return(db.Order{ID: 2, UserID: 3, Status: biz.OrderStatusPaid}, nil)
 	d := newTestData(t, q, redisServer)
@@ -315,7 +315,7 @@ func TestApplyPayQuery_ReconciliationAlreadyProcessingIsIdempotent(t *testing.T)
 	q.EXPECT().GetOrderForUpdate(gomock.Any(), int64(2)).Return(db.Order{ID: 2, UserID: 3, Status: biz.OrderStatusPendingPayment}, nil)
 	q.EXPECT().ListPaymentsByOrderForUpdate(gomock.Any(), int64(2)).Return([]db.Payment{payment}, nil)
 	q.EXPECT().RequirePaymentReconciliation(gomock.Any(), gomock.Any()).Return(db.Payment{}, pgx.ErrNoRows)
-	q.EXPECT().CreatePaymentReconciliationFailure(gomock.Any(), gomock.Any()).Return(db.PaymentReconciliationFailure{}, nil)
+	q.EXPECT().UpsertOpenReconciliationFailure(gomock.Any(), gomock.Any()).Return(int64(1), nil)
 	q.EXPECT().GetOrder(gomock.Any(), int64(2)).Return(db.Order{ID: 2, UserID: 3, Status: biz.OrderStatusPendingPayment}, nil)
 	d := newTestData(t, q, redisServer)
 	repo := NewPaymentRepo(d, testTxManager{q: q}, log.DefaultLogger)
@@ -341,7 +341,7 @@ func TestApplyPayQuery_DuplicateThirdPartyTxSettlesInFreshTransaction(t *testing
 		require.Equal(t, "duplicate_third_party_tx", args.ReconciliationReason.String)
 		return reconciled, nil
 	})
-	q.EXPECT().CreatePaymentReconciliationFailure(gomock.Any(), gomock.Any()).Return(db.PaymentReconciliationFailure{}, nil)
+	q.EXPECT().UpsertOpenReconciliationFailure(gomock.Any(), gomock.Any()).Return(int64(1), nil)
 	d := newTestData(t, q, redisServer)
 	repo := NewPaymentRepo(d, testTxManager{q: q}, log.DefaultLogger)
 	require.NoError(t, repo.ApplyPayQuery(context.Background(), biz.CheckPayArgs{PaymentID: 1, Provider: "wechat"}, stateResult(10000)))

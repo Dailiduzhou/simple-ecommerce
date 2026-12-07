@@ -263,6 +263,9 @@ type Querier interface {
 	UpdateUser(ctx context.Context, arg UpdateUserParams) (User, error)
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) (int64, error)
 	UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) error
+	// Without a River job the job-id index cannot deduplicate retries, so the
+	// open (payment_id, reason) row is updated instead of inserting a sibling.
+	UpsertOpenReconciliationFailure(ctx context.Context, arg UpsertOpenReconciliationFailureParams) (int64, error)
 }
 
 var _ Querier = (*Queries)(nil)
