@@ -71,6 +71,11 @@ func TestCatalogInvalidInputThroughHTTPAndGRPC(t *testing.T) {
 		{"negative stock", func(r *mallv1.CreateProductRequest) { r.Stock = -1 }},
 		{"invalid category", func(r *mallv1.CreateProductRequest) { r.CategoryId = 0 }},
 		{"invalid cover", func(r *mallv1.CreateProductRequest) { r.CoverImage = "javascript:alert(1)" }},
+		{"negative cover media ID", func(r *mallv1.CreateProductRequest) { r.CoverMediaId = -1 }},
+		{"duplicate managed media ID", func(r *mallv1.CreateProductRequest) {
+			r.CoverMediaId = 15
+			r.MediaAssets = []*mallv1.MediaInfo{{MediaId: 15}}
+		}},
 		{"too many images", func(r *mallv1.CreateProductRequest) {
 			for range 10 {
 				r.MediaAssets = append(r.MediaAssets, &mallv1.MediaInfo{OssUrl: "https://cdn.test/image.png"})
@@ -93,7 +98,7 @@ func TestCatalogInvalidInputThroughHTTPAndGRPC(t *testing.T) {
 			if create.Stock < 0 {
 				return
 			}
-			update := &mallv1.UpdateProductRequest{Id: 1, CategoryId: create.CategoryId, Name: create.Name, Price: create.Price, Discount: create.Discount, CoverImage: create.CoverImage, MediaAssets: create.MediaAssets, Description: create.Description}
+			update := &mallv1.UpdateProductRequest{Id: 1, CategoryId: create.CategoryId, Name: create.Name, Price: create.Price, Discount: create.Discount, CoverImage: create.CoverImage, CoverMediaId: create.CoverMediaId, MediaAssets: create.MediaAssets, Description: create.Description}
 			body, err = protojson.Marshal(update)
 			require.NoError(t, err)
 			request = httptest.NewRequest("PUT", "/v1/products/1", strings.NewReader(string(body)))
@@ -116,6 +121,7 @@ func (transportCatalog) GetProductForManagement(_ context.Context, id int64) (*b
 	}
 	return &biz.Product{
 		ID: id, MerchantID: 7, Status: int16(biz.ProductOffShelf), Discount: decimal.NewFromInt(1),
+		CoverImage: []biz.MediaInfo{{MediaID: 91}}, MediaAssets: []biz.MediaInfo{{MediaID: 92}},
 	}, nil
 }
 
@@ -147,7 +153,8 @@ func TestOffShelfProductDetailThroughHTTPAndGRPC(t *testing.T) {
 				require.Equal(t, http.StatusOK, res.Code, res.Body.String())
 				var body mallv1.Product
 				require.NoError(t, protojson.Unmarshal(res.Body.Bytes(), &body))
-				require.EqualValues(t, 5, body.GetId())
+				require.EqualValues(t, 91, body.GetCoverMediaId())
+				require.EqualValues(t, 92, body.GetMediaAssets()[0].GetMediaId())
 				require.NoError(t, err)
 				require.EqualValues(t, 5, got.GetId())
 			} else {

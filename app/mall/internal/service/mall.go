@@ -28,9 +28,8 @@ func (s *MallService) CreateProduct(ctx context.Context, req *pb.CreateProductRe
 	if err != nil {
 		return nil, err
 	}
-	mediaAssets := protoToMediaInfo(req.MediaAssets)
-
-	p, err := s.productUc.CreateProduct(ctx, actor, req.MerchantId, req.CategoryId, req.Name, req.Price, req.Discount, req.Stock, 1, req.CoverImage, mediaAssets, req.Description)
+	cover := biz.MediaInfo{MediaID: req.CoverMediaId, OssURL: req.CoverImage}
+	p, err := s.productUc.CreateProduct(ctx, actor, req.MerchantId, req.CategoryId, req.Name, req.Price, req.Discount, req.Stock, 1, cover, protoToProductImages(req.MediaAssets), req.Description)
 	if err != nil {
 		return nil, err
 	}
@@ -84,9 +83,8 @@ func (s *MallService) UpdateProduct(ctx context.Context, req *pb.UpdateProductRe
 	if err != nil {
 		return nil, err
 	}
-	mediaAssets := protoToMediaInfo(req.MediaAssets)
-
-	p, err := s.productUc.UpdateProduct(ctx, actor, req.Id, req.CategoryId, req.Name, req.Price, req.Discount, req.CoverImage, mediaAssets, req.Description)
+	cover := biz.MediaInfo{MediaID: req.CoverMediaId, OssURL: req.CoverImage}
+	p, err := s.productUc.UpdateProduct(ctx, actor, req.Id, req.CategoryId, req.Name, req.Price, req.Discount, cover, protoToProductImages(req.MediaAssets), req.Description)
 	if err != nil {
 		return nil, err
 	}
@@ -310,6 +308,9 @@ func toProtoProduct(p *biz.Product) (*pb.Product, error) {
 		CoverImage:          coverImageURL(p.CoverImage),
 		MediaAssets:         mediaInfoToProto(p.MediaAssets),
 	}
+	if len(p.CoverImage) > 0 {
+		proto.CoverMediaId = p.CoverImage[0].MediaID
+	}
 	if !p.CreatedAt.IsZero() {
 		proto.CreatedAt = timestamppb.New(p.CreatedAt)
 	}
@@ -355,7 +356,16 @@ func mediaInfoToProto(infos []biz.MediaInfo) []*pb.MediaInfo {
 			ObjectKey:   info.ObjectKey,
 			ContentType: info.ContentType,
 			Size:        info.Size,
+			MediaId:     info.MediaID,
 		}
+	}
+	return result
+}
+
+func protoToProductImages(infos []*pb.MediaInfo) []biz.MediaInfo {
+	result := protoToMediaInfo(infos)
+	for i, info := range infos {
+		result[i].MediaID = info.GetMediaId()
 	}
 	return result
 }

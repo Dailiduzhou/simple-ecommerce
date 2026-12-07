@@ -70,6 +70,7 @@ type Product struct {
 }
 
 type MediaInfo struct {
+	MediaID     int64 `json:",omitempty"`
 	OssURL      string
 	BucketName  string
 	ObjectKey   string
@@ -93,10 +94,10 @@ type ProductRepo interface {
 type ProductUsecase interface {
 	// CreateProduct: an administrator must name the owning merchant; a merchant
 	// always creates for themselves.
-	CreateProduct(ctx context.Context, actor Actor, merchantID, categoryID int64, name string, priceStr string, discountStr string, stock int32, status int16, coverImage string, mediaAssets []MediaInfo, descrption string) (*Product, error)
+	CreateProduct(ctx context.Context, actor Actor, merchantID, categoryID int64, name string, priceStr string, discountStr string, stock int32, status int16, coverImage MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error)
 	GetProduct(ctx context.Context, actor Actor, id int64) (*Product, error)
 	ListProducts(ctx context.Context, merchantID, categoryID int64, pageSize int32, page int32) ([]Product, int32, error)
-	UpdateProduct(ctx context.Context, actor Actor, id int64, categoryID int64, name string, priceStr string, discountStr string, coverImage string, mediaAssets []MediaInfo, descrption string) (*Product, error)
+	UpdateProduct(ctx context.Context, actor Actor, id int64, categoryID int64, name string, priceStr string, discountStr string, coverImage MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error)
 	AdjustStock(context.Context, Actor, StockAdjustmentInput) (*StockAdjustment, error)
 	UpdateProductStatus(ctx context.Context, actor Actor, id int64, status int32) error
 	DeleteProduct(ctx context.Context, actor Actor, id int64) error
@@ -134,7 +135,7 @@ func NewProductUsecase(repo ProductRepo, logger log.Logger) ProductUsecase {
 	return &productUsecase{repo: repo, log: log.NewHelper(logger)}
 }
 
-func (uc *productUsecase) CreateProduct(ctx context.Context, actor Actor, merchantID, categoryID int64, name string, priceStr string, discountStr string, stock int32, status int16, coverImage string, mediaAssets []MediaInfo, descrption string) (*Product, error) {
+func (uc *productUsecase) CreateProduct(ctx context.Context, actor Actor, merchantID, categoryID int64, name string, priceStr string, discountStr string, stock int32, status int16, coverImage MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error) {
 	if err := actor.Require(CapManageCatalog); err != nil {
 		return nil, err
 	}
@@ -164,7 +165,7 @@ func (uc *productUsecase) CreateProduct(ctx context.Context, actor Actor, mercha
 	if err != nil {
 		return nil, err
 	}
-	cover := mediaFromCoverURL(coverImage)
+	cover := productCover(coverImage)
 	name, err = ValidateProductInput(categoryID, name, descrption, cover, mediaAssets)
 	if err != nil {
 		return nil, err
@@ -194,7 +195,7 @@ func (uc *productUsecase) ListProducts(ctx context.Context, merchantID, category
 	return ps, int32(total), err
 }
 
-func (uc *productUsecase) UpdateProduct(ctx context.Context, actor Actor, id int64, categoryID int64, name string, priceStr string, discountStr string, coverImage string, mediaAssets []MediaInfo, descrption string) (*Product, error) {
+func (uc *productUsecase) UpdateProduct(ctx context.Context, actor Actor, id int64, categoryID int64, name string, priceStr string, discountStr string, coverImage MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error) {
 	// Reject malformed client input before loading the row: a 400 about the
 	// caller's own payload cannot leak another merchant's product existence.
 	price, err := ParseProductPrice(priceStr)
@@ -205,7 +206,7 @@ func (uc *productUsecase) UpdateProduct(ctx context.Context, actor Actor, id int
 	if err != nil {
 		return nil, err
 	}
-	cover := mediaFromCoverURL(coverImage)
+	cover := productCover(coverImage)
 	name, err = ValidateProductInput(categoryID, name, descrption, cover, mediaAssets)
 	if err != nil {
 		return nil, err
@@ -231,6 +232,13 @@ func (uc *productUsecase) DeleteProduct(ctx context.Context, actor Actor, id int
 		return err
 	}
 	return uc.repo.SoftDeleteProduct(ctx, id)
+}
+
+func productCover(cover MediaInfo) []MediaInfo {
+	if cover == (MediaInfo{}) {
+		return nil
+	}
+	return []MediaInfo{cover}
 }
 
 func mediaFromCoverURL(coverURL string) []MediaInfo {

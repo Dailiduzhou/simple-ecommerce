@@ -36,8 +36,8 @@ type VerifiedImage struct {
 type MediaRepo interface {
 	RemoveStaging(context.Context, int64, func(context.Context, MediaAsset) error) error
 	Create(context.Context, int64, MediaAsset) (*MediaAsset, error)
-	Complete(context.Context, int64, int64, func(context.Context, MediaAsset) (VerifiedImage, error)) (*MediaAsset, error)
-	Read(context.Context, int64, int64) (*MediaAsset, error)
+	Complete(context.Context, Actor, int64, func(context.Context, MediaAsset) (VerifiedImage, error)) (*MediaAsset, error)
+	Read(context.Context, Actor, int64) (*MediaAsset, error)
 	Sweep(context.Context) (int, error)
 	Remove(context.Context, int64, func(context.Context, MediaAsset) error) error
 }
@@ -107,7 +107,7 @@ func (u *MediaUsecase) Complete(ctx context.Context, a Actor, id int64) (*MediaA
 	if e := PositiveIDs(id); e != nil {
 		return nil, e
 	}
-	asset, e := u.repo.Complete(ctx, a.ID, id, func(ctx context.Context, m MediaAsset) (VerifiedImage, error) {
+	asset, e := u.repo.Complete(ctx, a, id, func(ctx context.Context, m MediaAsset) (VerifiedImage, error) {
 		ref := m.Object
 		ref.Key = m.StagingKey
 		b, e := u.storage.ReadObject(ctx, ref, MaxImageBytes)
@@ -145,7 +145,7 @@ func (u *MediaUsecase) Get(ctx context.Context, a Actor, id int64) (*MediaAsset,
 	if e := PositiveIDs(id); e != nil {
 		return nil, e
 	}
-	m, e := u.repo.Read(ctx, a.ID, id)
+	m, e := u.repo.Read(ctx, a, id)
 	if e != nil {
 		return nil, e
 	}

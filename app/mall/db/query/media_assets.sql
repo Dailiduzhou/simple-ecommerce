@@ -28,6 +28,7 @@ WHERE m.id = ANY(sqlc.arg(ids)::bigint[])
   AND m.status = 'ready'
   AND ((i.media_id IS NULL AND m.expires_at > clock_timestamp())
        OR i.post_id = sqlc.arg(post_id))
+  AND NOT EXISTS (SELECT 1 FROM product_images pi WHERE pi.media_id = m.id)
 ORDER BY m.id;
 
 -- name: LockMediaAssets :many
@@ -57,7 +58,7 @@ WHERE id = $1
   AND status IN ('pending', 'ready')
   AND NOT EXISTS (
     SELECT 1
-    FROM post_images
+    FROM bound_media
     WHERE media_id = $1
   );
 
@@ -86,7 +87,7 @@ WITH fresh AS (
     AND m.expires_at <= clock_timestamp()
     AND NOT EXISTS (
       SELECT 1
-      FROM post_images i
+      FROM bound_media i
       WHERE i.media_id = m.id
     )
   ORDER BY m.expires_at, m.id
@@ -100,7 +101,7 @@ stale AS (
     AND m.updated_at <= clock_timestamp() - interval '10 minutes'
     AND NOT EXISTS (
       SELECT 1
-      FROM post_images i
+      FROM bound_media i
       WHERE i.media_id = m.id
     )
   ORDER BY m.updated_at, m.id
@@ -112,6 +113,9 @@ FROM fresh
 UNION ALL
 SELECT *
 FROM stale;
+
+-- name: HasMediaBinding :one
+SELECT EXISTS (SELECT 1 FROM bound_media WHERE media_id = $1)::boolean;
 
 -- name: CanReadMedia :one
 SELECT EXISTS (
@@ -127,12 +131,21 @@ SELECT EXISTS (
         WHERE i.media_id = m.id
           AND p.deleted_at IS NULL
       )
+      OR EXISTS (
+        SELECT 1
+        FROM product_images i
+        JOIN products p ON p.id = i.product_id
+        WHERE i.media_id = m.id
+          AND p.deleted_at IS NULL
+          AND (p.status = 1 OR sqlc.arg(viewer_is_admin)::boolean
+               OR (sqlc.arg(viewer_is_merchant)::boolean AND p.merchant_id = sqlc.narg(viewer_id)))
+      )
       OR (
-        m.owner_id = sqlc.arg(viewer_id)
+        m.owner_id = sqlc.narg(viewer_id)
         AND m.expires_at > clock_timestamp()
         AND NOT EXISTS (
           SELECT 1
-          FROM post_images i
+          FROM bound_media i
           WHERE i.media_id = m.id
         )
       )
@@ -174,7 +187,7 @@ WITH fresh AS (
       m.expires_at > clock_timestamp()
       OR EXISTS (
         SELECT 1
-        FROM post_images i
+        FROM bound_media i
         WHERE i.media_id = m.id
       )
     )
@@ -193,7 +206,7 @@ stale AS (
       m.expires_at > clock_timestamp()
       OR EXISTS (
         SELECT 1
-        FROM post_images i
+        FROM bound_media i
         WHERE i.media_id = m.id
       )
     )

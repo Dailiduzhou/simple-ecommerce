@@ -20,6 +20,7 @@ type Querier interface {
 	AdjustProductStock(ctx context.Context, arg AdjustProductStockParams) (Product, error)
 	BeginPaymentNotificationProcessing(ctx context.Context, id int64) (PaymentNotification, error)
 	BindPostImage(ctx context.Context, arg BindPostImageParams) error
+	BindProductImage(ctx context.Context, arg BindProductImageParams) error
 	CanReadMedia(ctx context.Context, arg CanReadMediaParams) (bool, error)
 	ClaimPaymentPrepay(ctx context.Context, arg ClaimPaymentPrepayParams) (Payment, error)
 	CleanupBrowsingHistory(ctx context.Context, arg CleanupBrowsingHistoryParams) (int64, error)
@@ -105,6 +106,9 @@ type Querier interface {
 	GetPostStats(ctx context.Context, arg GetPostStatsParams) ([]GetPostStatsRow, error)
 	GetProduct(ctx context.Context, id int64) (Product, error)
 	GetProductForOrder(ctx context.Context, id int64) (Product, error)
+	// Recheck binding predicates after locking the requested media rows, so a
+	// competing bind (including to a post) or cleanup cannot pass stale checks.
+	GetProductImageCandidates(ctx context.Context, arg GetProductImageCandidatesParams) ([]MediaAsset, error)
 	// Discover the owner before taking product row locks. Checkout rechecks this
 	// against the locked product rows before it creates an order.
 	GetProductMerchant(ctx context.Context, id int64) (int64, error)
@@ -124,7 +128,9 @@ type Querier interface {
 	GetUserByID(ctx context.Context, id int64) (User, error)
 	GetUserByPhoneHash(ctx context.Context, phoneHash string) (User, error)
 	GetVisiblePost(ctx context.Context, id int64) (GetVisiblePostRow, error)
+	HasMediaBinding(ctx context.Context, mediaID int64) (bool, error)
 	HasOngoingOrders(ctx context.Context, userID int64) (bool, error)
+	HasProductMediaBinding(ctx context.Context, mediaID int64) (bool, error)
 	HasUnresolvedProviderRefund(ctx context.Context, paymentID int64) (bool, error)
 	HideUserPosts(ctx context.Context, authorID pgtype.Int8) error
 	IncrementProductStock(ctx context.Context, arg IncrementProductStockParams) error
@@ -242,6 +248,7 @@ type Querier interface {
 	TouchDeletingMedia(ctx context.Context, id int64) error
 	TouchMediaStagingCleanup(ctx context.Context, id int64) error
 	UnbindPostImages(ctx context.Context, postID int64) error
+	UnbindProductImages(ctx context.Context, productID int64) error
 	UnbindUserImages(ctx context.Context, ownerID pgtype.Int8) error
 	UnlikePost(ctx context.Context, arg UnlikePostParams) error
 	UpdateCategory(ctx context.Context, arg UpdateCategoryParams) (Category, error)

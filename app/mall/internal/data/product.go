@@ -45,21 +45,20 @@ func (r *ProductRepo) CreateProduct(ctx context.Context, merchantID, categoryID 
 	if err != nil {
 		return nil, err
 	}
-	coverImageJSON, err := json.Marshal(coverImage)
-	if err != nil {
-		return nil, err
-	}
-	mediaAssetsJSON, err := json.Marshal(mediaAssets)
-	if err != nil {
-		return nil, err
-	}
 	var p db.Product
 	err = r.tx.InTx(ctx, func(ctx context.Context) error {
 		q := r.data.DB(ctx)
 		if err := lockCollectingMerchant(ctx, q, merchantID); err != nil {
 			return err
 		}
-		var err error
+		images, err := prepareProductImages(ctx, q, merchantID, 0, coverImage, mediaAssets)
+		if err != nil {
+			return err
+		}
+		coverImageJSON, mediaAssetsJSON, err := images.marshal()
+		if err != nil {
+			return err
+		}
 		p, err = q.CreateProduct(ctx, db.CreateProductParams{
 			MerchantID:  merchantID,
 			CategoryID:  categoryID,
@@ -72,7 +71,10 @@ func (r *ProductRepo) CreateProduct(ctx context.Context, merchantID, categoryID 
 			MediaAssets: mediaAssetsJSON,
 			Description: pgtype.Text{String: descrption, Valid: descrption != ""},
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return images.bind(ctx, q, p.ID)
 	})
 	if err != nil {
 		return nil, productWriteError(err)
@@ -152,14 +154,21 @@ func (r *ProductRepo) GetProductForManagement(ctx context.Context, id int64) (*b
 }
 
 func (r *ProductRepo) SoftDeleteProduct(ctx context.Context, id int64) error {
-	q := querierFromContext(ctx, r.data.q)
-	existing, err := q.GetProduct(ctx, id)
+	var existing db.Product
+	err := r.tx.InTx(ctx, func(ctx context.Context) error {
+		q := r.data.DB(ctx)
+		var err error
+		existing, err = q.GetProductForOrder(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := q.SoftDeleteProduct(ctx, id); err != nil {
+			return err
+		}
+		return q.UnbindProductImages(ctx, id)
+	})
 	if err != nil {
-		return err
-	}
-	err = q.SoftDeleteProduct(ctx, id)
-	if err != nil {
-		return err
+		return productWriteError(err)
 	}
 	r.invalidateProduct(ctx, id, existing.MerchantID, existing.CategoryID)
 	return nil
@@ -173,28 +182,39 @@ func (r *ProductRepo) UpdateProduct(ctx context.Context, id int64, categoryID in
 	if err != nil {
 		return nil, err
 	}
-	coverImageJSON, err := json.Marshal(coverImage)
-	if err != nil {
-		return nil, err
-	}
-	mediaAssetsJSON, err := json.Marshal(mediaAssets)
-	if err != nil {
-		return nil, err
-	}
-	q := querierFromContext(ctx, r.data.q)
-	existing, err := q.GetProduct(ctx, id)
-	if err != nil {
-		return nil, productWriteError(err)
-	}
-	p, err := q.UpdateProduct(ctx, db.UpdateProductParams{
-		ID:          id,
-		CategoryID:  categoryID,
-		Name:        name,
-		PriceMinor:  minor,
-		Discount:    discount,
-		CoverImage:  coverImageJSON,
-		MediaAssets: mediaAssetsJSON,
-		Description: pgtype.Text{String: descrption, Valid: descrption != ""},
+	var existing, p db.Product
+	err = r.tx.InTx(ctx, func(ctx context.Context) error {
+		q := r.data.DB(ctx)
+		var err error
+		existing, err = q.GetProductForOrder(ctx, id)
+		if err != nil {
+			return err
+		}
+		images, err := prepareProductImages(ctx, q, existing.MerchantID, id, coverImage, mediaAssets)
+		if err != nil {
+			return err
+		}
+		coverImageJSON, mediaAssetsJSON, err := images.marshal()
+		if err != nil {
+			return err
+		}
+		p, err = q.UpdateProduct(ctx, db.UpdateProductParams{
+			ID:          id,
+			CategoryID:  categoryID,
+			Name:        name,
+			PriceMinor:  minor,
+			Discount:    discount,
+			CoverImage:  coverImageJSON,
+			MediaAssets: mediaAssetsJSON,
+			Description: pgtype.Text{String: descrption, Valid: descrption != ""},
+		})
+		if err != nil {
+			return err
+		}
+		if err := q.UnbindProductImages(ctx, id); err != nil {
+			return err
+		}
+		return images.bind(ctx, q, id)
 	})
 	if err != nil {
 		return nil, productWriteError(err)

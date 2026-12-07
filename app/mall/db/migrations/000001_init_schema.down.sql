@@ -1,6 +1,8 @@
 DROP TABLE IF EXISTS post_comments;
 DROP FUNCTION IF EXISTS check_post_comment_relationship();
 DROP TABLE IF EXISTS post_likes;
+DROP VIEW IF EXISTS bound_media;
+DROP TABLE IF EXISTS product_images;
 DROP TABLE IF EXISTS post_images;
 DROP TABLE IF EXISTS media_assets;
 DROP TABLE IF EXISTS posts;

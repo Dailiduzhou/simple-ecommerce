@@ -5132,6 +5132,11 @@ components:
                 description:
                     type: string
                     maxLength: 10000
+                coverMediaId:
+                    type: string
+                    description: Completed upload owned by the product's merchant; takes precedence over cover_image.
+                    format: int64
+                    x-minimum: 0
             required:
                 - categoryId
                 - name
@@ -5215,6 +5220,15 @@ components:
                 size:
                     type: string
                     format: int64
+                mediaId:
+                    type: string
+                    description: |-
+                        For product images only: ID from a completed image upload owned by the
+                         product's merchant. The upload must be unexpired and unbound, or already bound to this product.
+                         When set, the submitted URL and metadata are ignored. Use GetImage
+                         (GET /v1/media/images/{id}) to fetch a short-lived read URL; do not save that URL as an external image.
+                    format: int64
+                    x-minimum: 0
         api.mall.v1.Product:
             type: object
             properties:
@@ -5258,6 +5272,12 @@ components:
                     description: |-
                         Account that owns and sells this product. Merchants may only modify
                          products carrying their own id; administrators may act on any merchant.
+                    format: int64
+                coverMediaId:
+                    type: string
+                    description: |-
+                        Managed cover image. When set, use GetImage to resolve the read URL instead
+                         of cover_image, which is reserved for external URLs.
                     format: int64
         api.mall.v1.StockAdjustment:
             type: object
@@ -5375,6 +5395,13 @@ components:
                 description:
                     type: string
                     maxLength: 10000
+                coverMediaId:
+                    type: string
+                    description: |-
+                        Completed upload owned by the product's merchant; takes precedence over cover_image.
+                         Clearing both cover fields removes the current cover.
+                    format: int64
+                    x-minimum: 0
             required:
                 - categoryId
                 - name

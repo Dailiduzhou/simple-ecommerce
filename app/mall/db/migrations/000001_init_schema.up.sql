@@ -473,6 +473,20 @@ CREATE TABLE post_images (
   UNIQUE (media_id),
   UNIQUE (post_id, sort_order)
 );
+-- Slot 0 is the cover; slots 1 through 9 follow catalog gallery order.
+CREATE TABLE product_images (
+  product_id BIGINT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  media_id BIGINT NOT NULL UNIQUE REFERENCES media_assets(id),
+  slot INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 9),
+  PRIMARY KEY (product_id, slot)
+);
+
+-- Cleanup/visibility treat both kinds of references as live bindings.
+CREATE VIEW bound_media AS
+  SELECT media_id FROM post_images
+  UNION ALL
+  SELECT media_id FROM product_images;
+
 CREATE TABLE post_likes (
   post_id BIGINT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
   user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

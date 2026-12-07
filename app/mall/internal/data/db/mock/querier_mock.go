@@ -94,6 +94,20 @@ func (mr *MockQuerierMockRecorder) BindPostImage(ctx, arg interface{}) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BindPostImage", reflect.TypeOf((*MockQuerier)(nil).BindPostImage), ctx, arg)
 }
 
+// BindProductImage mocks base method.
+func (m *MockQuerier) BindProductImage(ctx context.Context, arg db.BindProductImageParams) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "BindProductImage", ctx, arg)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// BindProductImage indicates an expected call of BindProductImage.
+func (mr *MockQuerierMockRecorder) BindProductImage(ctx, arg interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BindProductImage", reflect.TypeOf((*MockQuerier)(nil).BindProductImage), ctx, arg)
+}
+
 // CanReadMedia mocks base method.
 func (m *MockQuerier) CanReadMedia(ctx context.Context, arg db.CanReadMediaParams) (bool, error) {
 	m.ctrl.T.Helper()
@@ -1197,6 +1211,21 @@ func (mr *MockQuerierMockRecorder) GetProductForOrder(ctx, id interface{}) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProductForOrder", reflect.TypeOf((*MockQuerier)(nil).GetProductForOrder), ctx, id)
 }
 
+// GetProductImageCandidates mocks base method.
+func (m *MockQuerier) GetProductImageCandidates(ctx context.Context, arg db.GetProductImageCandidatesParams) ([]db.MediaAsset, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetProductImageCandidates", ctx, arg)
+	ret0, _ := ret[0].([]db.MediaAsset)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetProductImageCandidates indicates an expected call of GetProductImageCandidates.
+func (mr *MockQuerierMockRecorder) GetProductImageCandidates(ctx, arg interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProductImageCandidates", reflect.TypeOf((*MockQuerier)(nil).GetProductImageCandidates), ctx, arg)
+}
+
 // GetProductMerchant mocks base method.
 func (m *MockQuerier) GetProductMerchant(ctx context.Context, id int64) (int64, error) {
 	m.ctrl.T.Helper()
@@ -1347,6 +1376,21 @@ func (mr *MockQuerierMockRecorder) GetVisiblePost(ctx, id interface{}) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetVisiblePost", reflect.TypeOf((*MockQuerier)(nil).GetVisiblePost), ctx, id)
 }
 
+// HasMediaBinding mocks base method.
+func (m *MockQuerier) HasMediaBinding(ctx context.Context, mediaID int64) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "HasMediaBinding", ctx, mediaID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// HasMediaBinding indicates an expected call of HasMediaBinding.
+func (mr *MockQuerierMockRecorder) HasMediaBinding(ctx, mediaID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HasMediaBinding", reflect.TypeOf((*MockQuerier)(nil).HasMediaBinding), ctx, mediaID)
+}
+
 // HasOngoingOrders mocks base method.
 func (m *MockQuerier) HasOngoingOrders(ctx context.Context, userID int64) (bool, error) {
 	m.ctrl.T.Helper()
@@ -1360,6 +1404,21 @@ func (m *MockQuerier) HasOngoingOrders(ctx context.Context, userID int64) (bool,
 func (mr *MockQuerierMockRecorder) HasOngoingOrders(ctx, userID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HasOngoingOrders", reflect.TypeOf((*MockQuerier)(nil).HasOngoingOrders), ctx, userID)
+}
+
+// HasProductMediaBinding mocks base method.
+func (m *MockQuerier) HasProductMediaBinding(ctx context.Context, mediaID int64) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "HasProductMediaBinding", ctx, mediaID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// HasProductMediaBinding indicates an expected call of HasProductMediaBinding.
+func (mr *MockQuerierMockRecorder) HasProductMediaBinding(ctx, mediaID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HasProductMediaBinding", reflect.TypeOf((*MockQuerier)(nil).HasProductMediaBinding), ctx, mediaID)
 }
 
 // HasUnresolvedProviderRefund mocks base method.
@@ -2576,6 +2635,20 @@ func (m *MockQuerier) UnbindPostImages(ctx context.Context, postID int64) error 
 func (mr *MockQuerierMockRecorder) UnbindPostImages(ctx, postID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UnbindPostImages", reflect.TypeOf((*MockQuerier)(nil).UnbindPostImages), ctx, postID)
+}
+
+// UnbindProductImages mocks base method.
+func (m *MockQuerier) UnbindProductImages(ctx context.Context, productID int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UnbindProductImages", ctx, productID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UnbindProductImages indicates an expected call of UnbindProductImages.
+func (mr *MockQuerierMockRecorder) UnbindProductImages(ctx, productID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UnbindProductImages", reflect.TypeOf((*MockQuerier)(nil).UnbindProductImages), ctx, productID)
 }
 
 // UnbindUserImages mocks base method.

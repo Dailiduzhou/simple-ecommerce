@@ -86,8 +86,16 @@ func ValidateProductInput(categoryID int64, name, description string, cover, ima
 		return "", errors.BadRequest("PRODUCT_IMAGES_INVALID", "at most one cover and nine detail images are allowed")
 	}
 	seen := make(map[string]bool)
+	seenIDs := make(map[int64]bool)
 	for _, group := range [][]MediaInfo{cover, images} {
 		for _, image := range group {
+			if image.MediaID < 0 || (image.MediaID > 0 && seenIDs[image.MediaID]) {
+				return "", errors.BadRequest("PRODUCT_IMAGES_INVALID", "invalid or duplicate media ID")
+			}
+			if image.MediaID > 0 {
+				seenIDs[image.MediaID] = true
+				continue
+			}
 			if !validCatalogURL(image.OssURL) || len(image.BucketName) > 255 || len(image.ObjectKey) > 1024 || len(image.ContentType) > 255 || image.Size < 0 ||
 				!utf8.ValidString(image.BucketName+image.ObjectKey+image.ContentType) || strings.ContainsRune(image.BucketName+image.ObjectKey+image.ContentType, 0) ||
 				(image.BucketName == "") != (image.ObjectKey == "") || (image.OssURL == "" && image.ObjectKey == "") {

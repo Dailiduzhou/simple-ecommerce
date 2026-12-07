@@ -19,7 +19,7 @@ func TestProductCreationRequiresMerchantRoleIntegration(t *testing.T) {
 	products := biz.NewProductUsecase(NewProductRepo(f.data, f.tx, log.DefaultLogger), log.DefaultLogger)
 	admin := biz.Actor{ID: f.userID, Role: biz.RoleAdmin}
 	create := func(merchantID int64) (*biz.Product, error) {
-		return products.CreateProduct(f.ctx, admin, merchantID, f.categoryID, "test product", "10.00", "1", 1, 1, "", nil, "")
+		return products.CreateProduct(f.ctx, admin, merchantID, f.categoryID, "test product", "10.00", "1", 1, 1, biz.MediaInfo{}, nil, "")
 	}
 	_, err := create(f.userID)
 	require.Equal(t, "PRODUCT_MERCHANT_ROLE_INVALID", errors.Reason(err))

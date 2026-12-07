@@ -71,7 +71,14 @@ func (r *MediaRepo) withIOLock(ctx context.Context, id int64, fn func(context.Co
 	return fn(ioCtx, q)
 }
 
-func (r *MediaRepo) Complete(ctx context.Context, uid, id int64, verify func(context.Context, biz.MediaAsset) (biz.VerifiedImage, error)) (out *biz.MediaAsset, e error) {
+func mediaViewer(viewer biz.Actor, id int64) db.CanReadMediaParams {
+	return db.CanReadMediaParams{
+		ID: id, ViewerID: communityID(viewer.ID),
+		ViewerIsAdmin: viewer.IsAdmin(), ViewerIsMerchant: viewer.Role.IsMerchant(),
+	}
+}
+
+func (r *MediaRepo) Complete(ctx context.Context, viewer biz.Actor, id int64, verify func(context.Context, biz.MediaAsset) (biz.VerifiedImage, error)) (out *biz.MediaAsset, e error) {
 	e = r.withIOLock(ctx, id, func(ctx context.Context, q db.Querier) error {
 		m, e := q.GetMediaAsset(ctx, id)
 		if errors.Is(e, pgx.ErrNoRows) {
@@ -80,11 +87,11 @@ func (r *MediaRepo) Complete(ctx context.Context, uid, id int64, verify func(con
 		if e != nil {
 			return e
 		}
-		if !m.OwnerID.Valid || m.OwnerID.Int64 != uid {
+		if !m.OwnerID.Valid || m.OwnerID.Int64 != viewer.ID {
 			return mediav1.ErrorMediaForbidden("image belongs to another user")
 		}
 		if m.Status == "ready" {
-			allowed, e := q.CanReadMedia(ctx, db.CanReadMediaParams{ID: id, ViewerID: communityID(uid)})
+			allowed, e := q.CanReadMedia(ctx, mediaViewer(viewer, id))
 			if e != nil {
 				return e
 			}
@@ -114,7 +121,7 @@ func (r *MediaRepo) Complete(ctx context.Context, uid, id int64, verify func(con
 	return
 }
 
-func (r *MediaRepo) Read(ctx context.Context, uid, id int64) (*biz.MediaAsset, error) {
+func (r *MediaRepo) Read(ctx context.Context, viewer biz.Actor, id int64) (*biz.MediaAsset, error) {
 	q := r.data.DB(ctx)
 	m, e := q.GetMediaAsset(ctx, id)
 	if errors.Is(e, pgx.ErrNoRows) {
@@ -123,7 +130,7 @@ func (r *MediaRepo) Read(ctx context.Context, uid, id int64) (*biz.MediaAsset, e
 	if e != nil {
 		return nil, e
 	}
-	ok, e := q.CanReadMedia(ctx, db.CanReadMediaParams{ID: id, ViewerID: communityID(uid)})
+	ok, e := q.CanReadMedia(ctx, mediaViewer(viewer, id))
 	if e != nil {
 		return nil, e
 	}
@@ -219,12 +226,12 @@ func (r *MediaRepo) Remove(ctx context.Context, id int64, remove func(context.Co
 		if time.Now().Before(m.UploadExpiresAt.Time.Add(time.Minute)) {
 			return biz.ErrMediaCleanupNotDue
 		}
-		_, e = q.GetMediaBinding(ctx, id)
-		if e == nil {
-			return mediav1.ErrorMediaNotReady("referenced images cannot be deleted")
-		}
-		if !errors.Is(e, pgx.ErrNoRows) {
+		bound, e := q.HasMediaBinding(ctx, id)
+		if e != nil {
 			return e
+		}
+		if bound {
+			return mediav1.ErrorMediaNotReady("referenced images cannot be deleted")
 		}
 		if e = remove(ctx, *toMedia(m)); e != nil {
 			return e

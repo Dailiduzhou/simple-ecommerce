@@ -9,6 +9,10 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+type BoundMedium struct {
+	MediaID int64
+}
+
 type CacheInvalidation struct {
 	ID             int64
 	GenerationKeys []string
@@ -250,6 +254,12 @@ type ProductBrowsingHistory struct {
 	ProductID     int64
 	FirstViewedAt pgtype.Timestamptz
 	LastViewedAt  pgtype.Timestamptz
+}
+
+type ProductImage struct {
+	ProductID int64
+	MediaID   int64
+	Slot      int32
 }
 
 type ShippingAddress struct {
