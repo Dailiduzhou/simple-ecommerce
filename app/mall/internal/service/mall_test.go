@@ -91,6 +91,9 @@ func newTestMallServiceWithEvent(repo biz.EventRepo) *MallService {
 
 func TestMallService_CreateCategory(t *testing.T) {
 	s := newTestMallService(&fakeCategoryRepo{
+		getCategory: func(context.Context, int64) (*biz.Category, error) {
+			return &biz.Category{ID: 7}, nil
+		},
 		createCategory: func(ctx context.Context, parentID int64, name string, sortOrder int32) (*biz.Category, error) {
 			assert.Equal(t, int64(7), parentID)
 			assert.Equal(t, "phones", name)

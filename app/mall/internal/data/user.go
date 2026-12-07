@@ -112,6 +112,9 @@ func (r *UserRepo) UpdateUser(ctx context.Context, id int64, nickname, realName 
 		Nickname: nickname,
 		RealName: realName,
 	})
+	if stderrors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -354,6 +357,9 @@ func (r *ShippingAddressRepo) UpdateShippingAddress(ctx context.Context, id int6
 		DetailAddress:        detailAddress,
 		AddressTag:           pgtype.Text{String: addressTag, Valid: isValid},
 	})
+	if stderrors.Is(err, pgx.ErrNoRows) {
+		return nil, biz.ErrShippingAddressNotFound
+	}
 	if err != nil {
 		return nil, err
 	}

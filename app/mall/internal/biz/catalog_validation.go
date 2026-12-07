@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -18,6 +19,32 @@ func invalidProductPrice() error {
 
 func invalidProductDiscount() error {
 	return errors.BadRequest("PRODUCT_DISCOUNT_INVALID", "discount must be in (0,1] with at most two decimal places")
+}
+
+// The column limits of categories.name and events.name. Blank names pass the
+// NOT NULL constraints, so the usecase is the only place that rejects them.
+const (
+	maxCategoryNameRunes = 100
+	maxEventNameRunes    = 255
+)
+
+func validateCategoryName(raw string) (string, error) {
+	return validateCatalogName(raw, maxCategoryNameRunes, "CATEGORY_NAME_INVALID")
+}
+
+func validateEventName(raw string) (string, error) {
+	return validateCatalogName(raw, maxEventNameRunes, "EVENT_NAME_INVALID")
+}
+
+// validateCatalogName returns the trimmed name or a 400 in place of the empty,
+// oversized or invalid UTF-8 value PostgreSQL would otherwise reject with a
+// driver error (or store, for a blank one).
+func validateCatalogName(raw string, maxRunes int, reason string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if !utf8.ValidString(name) || strings.ContainsRune(name, 0) || utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > maxRunes {
+		return "", errors.BadRequest(reason, fmt.Sprintf("name must contain 1 to %d Unicode characters", maxRunes))
+	}
+	return name, nil
 }
 
 // boundedProductDecimal checks input complexity before decimal parsing or any

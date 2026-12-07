@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,15 +88,84 @@ func TestCategoryUsecase_CreateCategory(t *testing.T) {
 			assert.Equal(t, int32(10), sortOrder)
 			return &Category{ID: 1, ParentID: parentID, Name: name, SortOrder: sortOrder}, nil
 		},
+		getCategory: func(ctx context.Context, id int64) (*Category, error) {
+			assert.Equal(t, int64(7), id)
+			return &Category{ID: 7}, nil
+		},
 	}
 	uc := NewCategoryUsecase(repo, log.DefaultLogger)
 
-	c, err := uc.CreateCategory(context.Background(), 7, "phones", 10)
+	// The stored name is trimmed; the surrounding whitespace is not data.
+	c, err := uc.CreateCategory(context.Background(), 7, " phones ", 10)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), c.ID)
 	assert.Equal(t, int64(7), c.ParentID)
 	assert.Equal(t, "phones", c.Name)
 	assert.Equal(t, int32(10), c.SortOrder)
+}
+
+// A parent that does not exist is a 404, not the foreign-key 500 PostgreSQL
+// would raise for the insert.
+func TestCategoryUsecase_CreateCategoryWithMissingParent(t *testing.T) {
+	repo := &fakeCategoryRepo{
+		getCategory: func(context.Context, int64) (*Category, error) { return nil, nil },
+		createCategory: func(context.Context, int64, string, int32) (*Category, error) {
+			t.Fatal("an unknown parent must be rejected before the insert")
+			return nil, nil
+		},
+	}
+	uc := NewCategoryUsecase(repo, log.DefaultLogger)
+
+	_, err := uc.CreateCategory(context.Background(), 7, "phones", 0)
+	require.Error(t, err)
+	assert.Equal(t, int32(404), kratoserrors.FromError(err).Code)
+
+	_, err = uc.CreateCategory(context.Background(), -1, "phones", 0)
+	require.Error(t, err)
+	assert.Equal(t, int32(400), kratoserrors.FromError(err).Code)
+}
+
+// Blank, oversized and invalid names used to be stored as-is (the columns are
+// only NOT NULL) or to surface as driver errors.
+func TestCatalogNamesAreValidatedBeforeStorage(t *testing.T) {
+	invalid := map[string]string{
+		"empty":              "",
+		"whitespace":         " \t\u3000",
+		"NUL":                "a\x00b",
+		"invalid UTF-8":      "a\xffb",
+		"beyond both limits": strings.Repeat("字", 256),
+	}
+	start := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	for name, value := range invalid {
+		t.Run(name, func(t *testing.T) {
+			categoryRepo := &fakeCategoryRepo{}
+			categories := NewCategoryUsecase(categoryRepo, log.DefaultLogger)
+			_, err := categories.CreateCategory(context.Background(), 0, value, 0)
+			require.EqualValues(t, 400, kratoserrors.FromError(err).Code, "create category")
+			_, err = categories.UpdateCategory(context.Background(), 1, value, 0)
+			require.EqualValues(t, 400, kratoserrors.FromError(err).Code, "update category")
+
+			events := NewEventUsecase(&fakeEventRepo{}, log.DefaultLogger)
+			_, err = events.CreateEvent(context.Background(), value, 0, "", nil, "", start, start.Add(time.Hour))
+			require.EqualValues(t, 400, kratoserrors.FromError(err).Code, "create event")
+			_, err = events.UpdateEvent(context.Background(), 1, value, "", nil, "", start, start.Add(time.Hour))
+			require.EqualValues(t, 400, kratoserrors.FromError(err).Code, "update event")
+		})
+	}
+	// The limits are the column sizes: 100 runes for a category, 255 for an
+	// event. Exactly at the limit is still stored.
+	categories := NewCategoryUsecase(&fakeCategoryRepo{createCategory: func(context.Context, int64, string, int32) (*Category, error) {
+		return &Category{ID: 1}, nil
+	}}, log.DefaultLogger)
+	_, err := categories.CreateCategory(context.Background(), 0, strings.Repeat("字", 101), 0)
+	require.EqualValues(t, 400, kratoserrors.FromError(err).Code, "categories.name is VARCHAR(100)")
+	_, err = categories.CreateCategory(context.Background(), 0, strings.Repeat("字", 100), 0)
+	require.NoError(t, err)
+	events := NewEventUsecase(&fakeEventRepo{createEvent: func(context.Context, string, int16, []MediaInfo, []MediaInfo, string, time.Time, time.Time) (*Event, error) {
+		return &Event{ID: 1}, nil
+	}}, log.DefaultLogger)
+	_, err = events.CreateEvent(context.Background(), strings.Repeat("e", 255), 0, "", nil, "", start, start.Add(time.Hour))
+	require.NoError(t, err)
 }
 
 func TestCategoryUsecase_ListCategories_Top(t *testing.T) {

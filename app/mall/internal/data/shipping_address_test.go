@@ -102,6 +102,19 @@ func TestSetDefaultShippingAddressZeroRowsReturnsErrorWithoutInvalidation(t *tes
 	}
 }
 
+// UPDATE ... RETURNING that matches no row used to surface pgx.ErrNoRows as a
+// 500 with the driver text; the address is simply gone.
+func TestUpdateShippingAddressMissingRowIsNotFound(t *testing.T) {
+	q := mockdb.NewMockQuerier(gomock.NewController(t))
+	q.EXPECT().UpdateShippingAddress(gomock.Any(), gomock.Any()).Return(db.ShippingAddress{}, pgx.ErrNoRows)
+	d := newTestData(t, q, miniredis.RunT(t))
+	repo := NewShippingAddressRepo(d, nil, log.DefaultLogger)
+	address, err := repo.UpdateShippingAddress(context.Background(), 9, 2, "receiver", "hash", "cipher", "p", "c", "d", "detail", "")
+	require.ErrorIs(t, err, biz.ErrShippingAddressNotFound)
+	require.Nil(t, address)
+	require.Zero(t, d.rdb.Exists(context.Background(), cacheGenerationStorageKey(shippingAddressListGenerationKey(2))).Val())
+}
+
 func TestDeleteShippingAddressLocksUserBeforeAddress(t *testing.T) {
 	q := mockdb.NewMockQuerier(gomock.NewController(t))
 	gomock.InOrder(

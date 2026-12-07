@@ -295,7 +295,23 @@ func NewCategoryUsecase(repo CategoryRepo, logger log.Logger) CategoryUsecase {
 	return &categoryUsecase{repo: repo, log: log.NewHelper(logger)}
 }
 
-func (uc *categoryUsecase) CreateCategory(ctx context.Context, parentID int64, name string, sortOrder int32) (*Category, error) {
+func (uc *categoryUsecase) CreateCategory(ctx context.Context, parentID int64, rawName string, sortOrder int32) (*Category, error) {
+	if parentID < 0 {
+		return nil, errors.BadRequest("CATEGORY_PARENT_INVALID", "parent_id must be a positive category id or 0 for a top-level category")
+	}
+	name, err := validateCategoryName(rawName)
+	if err != nil {
+		return nil, err
+	}
+	if parentID > 0 {
+		parent, err := uc.repo.GetCategory(ctx, parentID)
+		if err != nil {
+			return nil, err
+		}
+		if parent == nil {
+			return nil, mallv1.ErrorCategoryNotFound("parent category %d not found", parentID)
+		}
+	}
 	return uc.repo.CreateCategory(ctx, parentID, name, sortOrder)
 }
 
@@ -314,7 +330,11 @@ func (uc *categoryUsecase) ListCategories(ctx context.Context, parentID int64, p
 	return uc.repo.ListTopCategories(ctx, p.Limit, p.Offset)
 }
 
-func (uc *categoryUsecase) UpdateCategory(ctx context.Context, id int64, name string, sortOrder int32) (*Category, error) {
+func (uc *categoryUsecase) UpdateCategory(ctx context.Context, id int64, rawName string, sortOrder int32) (*Category, error) {
+	name, err := validateCategoryName(rawName)
+	if err != nil {
+		return nil, err
+	}
 	return uc.repo.UpdateCategory(ctx, id, name, sortOrder)
 }
 
@@ -363,11 +383,15 @@ func NewEventUsecase(repo EventRepo, logger log.Logger) EventUsecase {
 	return &eventUsecase{repo: repo, log: log.NewHelper(logger)}
 }
 
-func (uc *eventUsecase) CreateEvent(ctx context.Context, name string, status int16, coverImage string, mediaAssets []MediaInfo, description string, startAt time.Time, endAt time.Time) (*Event, error) {
+func (uc *eventUsecase) CreateEvent(ctx context.Context, rawName string, status int16, coverImage string, mediaAssets []MediaInfo, description string, startAt time.Time, endAt time.Time) (*Event, error) {
 	if err := ValidateEventStatus(int32(status)); err != nil {
 		return nil, err
 	}
 	if err := validateEventWindow(startAt, endAt); err != nil {
+		return nil, err
+	}
+	name, err := validateEventName(rawName)
+	if err != nil {
 		return nil, err
 	}
 	cover := mediaFromCoverURL(coverImage)
@@ -400,8 +424,12 @@ func (uc *eventUsecase) ListEvents(ctx context.Context, status *int32, pageSize 
 	return uc.repo.ListEvents(ctx, status, pagination.Limit, pagination.Offset)
 }
 
-func (uc *eventUsecase) UpdateEvent(ctx context.Context, id int64, name string, coverImage string, mediaAssets []MediaInfo, description string, startAt time.Time, endAt time.Time) (*Event, error) {
+func (uc *eventUsecase) UpdateEvent(ctx context.Context, id int64, rawName string, coverImage string, mediaAssets []MediaInfo, description string, startAt time.Time, endAt time.Time) (*Event, error) {
 	if err := validateEventWindow(startAt, endAt); err != nil {
+		return nil, err
+	}
+	name, err := validateEventName(rawName)
+	if err != nil {
 		return nil, err
 	}
 	cover := mediaFromCoverURL(coverImage)
