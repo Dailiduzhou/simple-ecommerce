@@ -198,6 +198,10 @@ services:
       ALIPAY_RETURN_URL_ORIGINS: ${ALIPAY_RETURN_URL_ORIGINS:-}
       PAYMENT_WECHAT_ENABLED: ${PAYMENT_WECHAT_ENABLED:-false}
     mem_limit: 768m
+    # The process drains in-flight HTTP requests, then running River jobs, before
+    # it closes its connections. Docker's default 10 seconds SIGKILLs it first,
+    # leaving River jobs "running" until they are rescued.
+    stop_grace_period: 60s
     volumes:
       - ./app/mall/configs:/data/conf:ro
       - ./app/mall/configs/certs:/data/certs:ro

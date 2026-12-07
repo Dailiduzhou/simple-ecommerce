@@ -33,7 +33,7 @@ import (
 // ProviderSet is data providers.
 var ProviderSet = wire.NewSet(
 	NewPaymentReconciliationRepo, NewCacheInvalidationRepo, NewCommunityUserRepo, NewCommunityPolicy, NewMediaPolicy, NewObjectStorage, NewWriteLimiter, NewBrowsingHistoryRepo, NewPostRepo, NewCommentRepo, NewMediaRepo,
-	NewPgxPool, NewConfiguredRiverClient, NewRiverInsertClient, NewPaymentRiverErrorHandler, NewData, NewRedisClient, NewAuthRepo, NewUserRepo, NewShippingAddressRepo, NewProductRepo, NewCategoryRepo, NewEventRepo, NewOrderRepoWithJobs, NewOrderPolicy, NewPaymentPolicy, NewPaymentAdapters, NewPaymentRepoWithJobs, NewPaymentMQRepoForWire, NewPaymentNotificationRepo, NewOrderExpiryRepo, NewTransaction, NewSnowflakeIDGenerator,
+	NewPgxPool, NewMediaIOPool, NewConfiguredRiverClient, NewRiverInsertClient, NewPaymentRiverErrorHandler, NewData, NewRedisClient, NewAuthRepo, NewUserRepo, NewShippingAddressRepo, NewProductRepo, NewCategoryRepo, NewEventRepo, NewOrderRepoWithJobs, NewOrderPolicy, NewPaymentPolicy, NewPaymentAdapters, NewPaymentRepoWithJobs, NewPaymentMQRepoForWire, NewPaymentNotificationRepo, NewOrderExpiryRepo, NewTransaction, NewSnowflakeIDGenerator,
 	wire.Bind(new(biz.PaymentReconciliationRepo), new(*PaymentReconciliationRepo)),
 	wire.Bind(new(biz.CacheInvalidationRepo), new(*CacheInvalidationRepo)),
 	wire.Bind(new(biz.AuthRepo), new(*AuthRepo)),
@@ -206,12 +206,65 @@ func durationOrDefault(value *durationpb.Duration, fallback time.Duration) time.
 	return value.AsDuration()
 }
 
-func NewPgxPool(c *conf.Data) (*pgxpool.Pool, func(), error) {
+// PostgreSQL accepts "s"/"ms"/"min" style units only, not Go durations.
+const (
+	// transaction.run gives every transaction 30 seconds; no statement may
+	// legitimately outlive it.
+	runtimeStatementTimeout = "30s"
+	runtimeLockTimeout      = "10s"
+	// A media session can queue behind the lock holder's 45-second I/O before
+	// its own statement starts.
+	mediaIOStatementTimeout = "60s"
+)
+
+// River queue widths. A running job may hold a database connection for its
+// whole run, so the runtime pool is sized from them.
+const (
+	paymentsQueueWorkers = 10
+	ordersQueueWorkers   = 10
+	// Headroom for River's own services (notifier, completer, rescuer) and
+	// concurrent HTTP requests.
+	runtimePoolHeadroom = 16
+	runtimePoolMinConns = 4
+	// Media workers hold one session each while storing or deleting objects;
+	// the headroom admits HTTP callers completing an upload at the same time.
+	mediaIOPoolHeadroom = 4
+)
+
+// riverQueueWorkers returns the maintenance and media widths; zero keeps the default.
+func riverQueueWorkers(c *conf.Community) (maintenance, media int) {
+	maintenance, media = 2, 2
+	if c.GetMaintenanceWorkers() > 0 {
+		maintenance = int(c.MaintenanceWorkers)
+	}
+	if c.GetMediaWorkers() > 0 {
+		media = int(c.MediaWorkers)
+	}
+	return maintenance, media
+}
+
+func riverWorkerTotal(c *conf.Community) int32 {
+	maintenance, media := riverQueueWorkers(c)
+	return int32(paymentsQueueWorkers + ordersQueueWorkers + maintenance + media)
+}
+
+// NewPgxPool creates the runtime pool. pgx's default of max(4, NumCPU) is 4
+// connections on a two-core host, fewer than the River workers that each hold
+// one for the duration of a job; requests then queue behind them.
+func NewPgxPool(c *conf.Data, community *conf.Community) (*pgxpool.Pool, func(), error) {
 	if err := RunMigrations(c); err != nil {
 		return nil, nil, err
 	}
 
-	pool, err := pgxpool.New(context.Background(), c.Database.Source)
+	config, err := pgxpool.ParseConfig(c.GetDatabase().GetSource())
+	if err != nil {
+		return nil, nil, fmt.Errorf("parse pgx pool config: %w", err)
+	}
+	config.MaxConns = riverWorkerTotal(community) + runtimePoolHeadroom
+	config.MinConns = runtimePoolMinConns
+	config.ConnConfig.RuntimeParams["statement_timeout"] = runtimeStatementTimeout
+	config.ConnConfig.RuntimeParams["lock_timeout"] = runtimeLockTimeout
+	pool, err := pgxpool.NewWithConfig(context.Background(), config)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create pgx pool: %w", err)
 	}
@@ -219,9 +272,41 @@ func NewPgxPool(c *conf.Data) (*pgxpool.Pool, func(), error) {
 	return pool, cleanup, nil
 }
 
+// MediaIOPool serves the session advisory locks that span object storage I/O
+// for up to 45 seconds. It is kept apart from the runtime pool so those
+// sessions never take a connection that a request or another worker needs.
+type MediaIOPool struct{ *pgxpool.Pool }
+
+func NewMediaIOPool(c *conf.Data, community *conf.Community) (*MediaIOPool, func(), error) {
+	config, err := pgxpool.ParseConfig(c.GetDatabase().GetSource())
+	if err != nil {
+		return nil, nil, fmt.Errorf("parse media I/O pool config: %w", err)
+	}
+	_, media := riverQueueWorkers(community)
+	config.MaxConns = int32(media + mediaIOPoolHeadroom)
+	config.ConnConfig.RuntimeParams["statement_timeout"] = mediaIOStatementTimeout
+	pool, err := pgxpool.NewWithConfig(context.Background(), config)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create media I/O pool: %w", err)
+	}
+	return &MediaIOPool{pool}, func() { pool.Close() }, nil
+}
+
 func NewRiverClient(pool *pgxpool.Pool, workers *river.Workers, periodicJobs []*river.PeriodicJob, errorHandler *PaymentRiverErrorHandler) (*river.Client[pgx.Tx], error) {
 	return NewConfiguredRiverClient(pool, workers, periodicJobs, errorHandler, nil)
 }
+
+// River job bounds. No job may legitimately outlast JobTimeout: media I/O
+// sessions are capped at 45 seconds and transactions at 30. A job still
+// "running" long after that belongs to a process that died mid-run (SIGKILL
+// during a deploy), so it is rescued in minutes rather than River's hour.
+const (
+	riverJobTimeout           = time.Minute
+	riverRescueStuckJobsAfter = 5 * time.Minute
+	// On shutdown, running jobs get this long to finish before their contexts
+	// are cancelled; it must fit inside the container's stop grace period.
+	riverSoftStopTimeout = 30 * time.Second
+)
 
 // NewConfiguredRiverClient only builds the River client. All schema changes —
 // including River's own migrations — run in RunMigrations under the
@@ -231,23 +316,20 @@ func NewConfiguredRiverClient(pool *pgxpool.Pool, workers *river.Workers, period
 	if err := conf.ValidateCommunity(c); err != nil {
 		return nil, err
 	}
-	maintenance, media := 2, 2
-	if c.GetMaintenanceWorkers() > 0 {
-		maintenance = int(c.MaintenanceWorkers)
-	}
-	if c.GetMediaWorkers() > 0 {
-		media = int(c.MediaWorkers)
-	}
+	maintenance, media := riverQueueWorkers(c)
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Queues: map[string]river.QueueConfig{
-			"payments":    {MaxWorkers: 10},
-			"orders":      {MaxWorkers: 10},
+			"payments":    {MaxWorkers: paymentsQueueWorkers},
+			"orders":      {MaxWorkers: ordersQueueWorkers},
 			"maintenance": {MaxWorkers: maintenance},
 			"media":       {MaxWorkers: media},
 		},
-		Workers:      workers,
-		PeriodicJobs: periodicJobs,
-		ErrorHandler: errorHandler,
+		Workers:              workers,
+		PeriodicJobs:         periodicJobs,
+		ErrorHandler:         errorHandler,
+		JobTimeout:           riverJobTimeout,
+		RescueStuckJobsAfter: riverRescueStuckJobsAfter,
+		SoftStopTimeout:      riverSoftStopTimeout,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create river client: %w", err)

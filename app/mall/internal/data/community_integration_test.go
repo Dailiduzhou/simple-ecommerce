@@ -46,7 +46,7 @@ func newCommunityFixture(t *testing.T) *communityFixture {
 	require.NoError(t, e)
 	policy, e := NewCommunityPolicy(nil)
 	require.NoError(t, e)
-	m := NewMediaRepo(f.data, f.tx, insert, policy)
+	m := NewMediaRepo(f.data, f.tx, insert, policy, &MediaIOPool{f.pool})
 	c := &communityFixture{correctnessFixture: f, media: m, posts: NewPostRepo(f.data, f.tx, m), comments: NewCommentRepo(f.data, f.tx), history: NewBrowsingHistoryRepo(f.data, f.tx, policy), actor: biz.Actor{ID: f.userID, Role: biz.RoleUser}}
 	require.NoError(t, f.pool.QueryRow(f.ctx, `INSERT INTO users(nickname,phone_hash,phone_encrypt,password_hash) VALUES('other',$1,'secret','secret') RETURNING id`, f.prefix+"_other").Scan(&c.other.ID))
 	c.other.Role = biz.RoleUser

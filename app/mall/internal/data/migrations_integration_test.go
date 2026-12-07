@@ -86,7 +86,7 @@ func TestMigrationsUseDedicatedAccountAndHonourDisableIntegration(t *testing.T) 
 	options.Set("x-migrations-table", "mall_schema_migrations")
 	migrationURL.RawQuery = options.Encode()
 	config.Database.MigrationSource = migrationURL.String()
-	pool, cleanup, err := NewPgxPool(config)
+	pool, cleanup, err := NewPgxPool(config, nil)
 	require.NoError(t, err, "both schemas must migrate using the dedicated account")
 	defer cleanup()
 	_, err = grantConn.Exec(ctx, "GRANT USAGE ON SCHEMA public TO "+quote(runtime))
@@ -131,7 +131,7 @@ func TestMigrationsUseDedicatedAccountAndHonourDisableIntegration(t *testing.T) 
 	disabled := &conf.Data{Database: &conf.Data_Database{
 		Source: accountDSN(databases[1], runtime), MigrationSource: "postgres://unreachable.invalid/integration", DisableMigrations: true,
 	}}
-	disabledPool, closeDisabled, err := NewPgxPool(disabled)
+	disabledPool, closeDisabled, err := NewPgxPool(disabled, nil)
 	require.NoError(t, err)
 	defer closeDisabled()
 	require.NoError(t, disabledPool.Ping(ctx))

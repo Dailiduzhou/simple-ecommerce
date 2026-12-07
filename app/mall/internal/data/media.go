@@ -18,10 +18,11 @@ type MediaRepo struct {
 	tx     biz.TxManager
 	jobs   *RiverInsertClient
 	policy biz.CommunityPolicy
+	ioPool *MediaIOPool
 }
 
-func NewMediaRepo(d *Data, tx biz.TxManager, j *RiverInsertClient, p biz.CommunityPolicy) *MediaRepo {
-	return &MediaRepo{d, tx, j, p}
+func NewMediaRepo(d *Data, tx biz.TxManager, j *RiverInsertClient, p biz.CommunityPolicy, ioPool *MediaIOPool) *MediaRepo {
+	return &MediaRepo{d, tx, j, p, ioPool}
 }
 
 func toMedia(m db.MediaAsset) *biz.MediaAsset {
@@ -47,8 +48,11 @@ func (r *MediaRepo) Create(ctx context.Context, uid int64, m biz.MediaAsset) (ou
 // object storage I/O. If cleanup marks deleting while verification runs, its
 // worker waits here, then removes every possible object. This also closes the
 // "delete succeeded, late PUT resurrected the object" race.
+// The session comes from the media I/O pool: it is held for the whole I/O
+// window and must not reduce the connections available to requests and other
+// workers.
 func (r *MediaRepo) withIOLock(ctx context.Context, id int64, fn func(context.Context, db.Querier) error) error {
-	conn, e := r.data.pool.Acquire(ctx)
+	conn, e := r.ioPool.Acquire(ctx)
 	if e != nil {
 		return e
 	}
