@@ -145,7 +145,7 @@ func TestReviewCacheInvalidationRecoveryIntegration(t *testing.T) {
 	require.NoError(t, err)
 	_, err = products.GetProduct(f.ctx, f.productID)
 	require.NoError(t, err)
-	_, err = products.ListProductsByCategory(f.ctx, 0, f.categoryID, 20, 0)
+	_, err = products.ListProductsByCategory(f.ctx, 0, f.categoryID, false, 20, 0)
 	require.NoError(t, err)
 	loaders := orderProjectionLoaders(orders, f.userID, f.merchantID)
 	for _, load := range loaders {
@@ -202,7 +202,7 @@ func TestReviewCacheInvalidationRecoveryIntegration(t *testing.T) {
 	product, err := products.GetProduct(f.ctx, f.productID)
 	require.NoError(t, err)
 	require.EqualValues(t, 100, product.Stock)
-	category, err := products.ListProductsByCategory(f.ctx, 0, f.categoryID, 20, 0)
+	category, err := products.ListProductsByCategory(f.ctx, 0, f.categoryID, false, 20, 0)
 	require.NoError(t, err)
 	require.EqualValues(t, 100, category[0].Stock)
 	payment, err = payments.GetPayment(f.ctx, paymentID)

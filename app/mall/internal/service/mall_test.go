@@ -111,6 +111,48 @@ func TestMallService_CreateCategory(t *testing.T) {
 	assert.Equal(t, int32(10), got.SortOrder)
 }
 
+type listingProductRepo struct {
+	biz.ProductRepo
+	merchant, category int64
+	offShelf           bool
+}
+
+func (r *listingProductRepo) ListProductPage(_ context.Context, merchant, category int64, offShelf bool, _, _ int32) ([]biz.Product, int64, error) {
+	r.merchant, r.category, r.offShelf = merchant, category, offShelf
+	return nil, 0, nil
+}
+
+// Off-shelf products are listed only to the merchant that owns them or an
+// administrator. Everyone else gets the on-shelf view whichever filters they
+// send, so dropping the category filter no longer widens visibility.
+func TestMallService_ListProductsManagementView(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		ctx      context.Context
+		merchant int64
+		offShelf bool
+	}{
+		{"anonymous", context.Background(), 0, false},
+		{"anonymous with merchant", context.Background(), 7, false},
+		{"user", authenticatedPaymentContext(3, "user"), 0, false},
+		{"user filters a merchant", authenticatedPaymentContext(3, "user"), 7, false},
+		{"merchant without scope", authenticatedPaymentContext(7, "merchant"), 0, false},
+		{"merchant filters another merchant", authenticatedPaymentContext(7, "merchant"), 8, false},
+		{"merchant own catalog", authenticatedPaymentContext(7, "merchant"), 7, true},
+		{"administrator", authenticatedPaymentContext(1, "admin"), 7, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &listingProductRepo{}
+			s := NewMallService(biz.NewProductUsecase(repo, log.DefaultLogger), nil, nil, nil, log.DefaultLogger)
+			_, err := s.ListProducts(tc.ctx, &pb.ListProductsRequest{MerchantId: tc.merchant, CategoryId: 4})
+			require.NoError(t, err)
+			require.Equal(t, tc.offShelf, repo.offShelf)
+			require.Equal(t, tc.merchant, repo.merchant)
+			require.Equal(t, int64(4), repo.category)
+		})
+	}
+}
+
 func TestMallService_WriteRequiresAdmin(t *testing.T) {
 	s := newTestMallService(&fakeCategoryRepo{})
 	_, err := s.CreateCategory(authenticatedPaymentContext(1, "user"), &pb.CreateCategoryRequest{Name: "blocked"})

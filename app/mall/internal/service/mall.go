@@ -58,7 +58,7 @@ func (s *MallService) ListProducts(ctx context.Context, req *pb.ListProductsRequ
 		page = 1
 	}
 
-	ps, total, err := s.productUc.ListProducts(ctx, req.MerchantId, req.CategoryId, pageSize, page)
+	ps, total, err := s.productUc.ListProducts(ctx, req.MerchantId, req.CategoryId, managesListedMerchant(ctx, req.MerchantId), pageSize, page)
 	if err != nil {
 		return nil, err
 	}
@@ -76,6 +76,18 @@ func (s *MallService) ListProducts(ctx context.Context, req *pb.ListProductsRequ
 		Products: products,
 		Total:    total,
 	}, nil
+}
+
+// managesListedMerchant reports whether the caller runs a merchant's management
+// view and may see that merchant's off-shelf products: an administrator for
+// any merchant, a merchant only for their own catalog. Everyone else gets the
+// on-shelf listing, whichever filters they send.
+func managesListedMerchant(ctx context.Context, merchantID int64) bool {
+	claims, ok := biz.ClaimsFromContext(ctx)
+	if !ok || claims == nil || merchantID <= 0 {
+		return false
+	}
+	return (biz.Actor{ID: claims.UserID, Role: claims.Role}).CanManageMerchant(merchantID)
 }
 
 func (s *MallService) UpdateProduct(ctx context.Context, req *pb.UpdateProductRequest) (*pb.Product, error) {

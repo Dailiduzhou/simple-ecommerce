@@ -116,11 +116,13 @@ func (r *ProductRepo) GetProduct(ctx context.Context, id int64) (*biz.Product, e
 	})
 }
 
-func (r *ProductRepo) ListProducts(ctx context.Context, merchantID int64, limit int32, offset int32) ([]biz.Product, error) {
+// ListProducts serves the public listing; the management view of a merchant's
+// off-shelf products is cached under its own includeOffShelf key.
+func (r *ProductRepo) ListProducts(ctx context.Context, merchantID int64, includeOffShelf bool, limit int32, offset int32) ([]biz.Product, error) {
 	version := readCacheGeneration(ctx, r.data.rdb, r.log, "product:list:gen")
-	key := generationCacheKey(version, redisKey("product", "list", version.generation, merchantID, limit, offset))
+	key := generationCacheKey(version, redisKey("product", "list", version.generation, merchantID, includeOffShelf, limit, offset))
 	return cacheAside(ctx, r.data, r.log, key, r.getListCache, r.setListCache, func() ([]biz.Product, error) {
-		rows, err := r.data.DB(ctx).ListProducts(ctx, db.ListProductsParams{MerchantID: optionalMerchantID(merchantID), LimitRows: limit, OffsetRows: offset})
+		rows, err := r.data.DB(ctx).ListProducts(ctx, db.ListProductsParams{IncludeOffShelf: includeOffShelf, MerchantID: optionalMerchantID(merchantID), LimitRows: limit, OffsetRows: offset})
 		if err != nil {
 			return nil, err
 		}
@@ -128,11 +130,11 @@ func (r *ProductRepo) ListProducts(ctx context.Context, merchantID int64, limit 
 	})
 }
 
-func (r *ProductRepo) ListProductsByCategory(ctx context.Context, merchantID, categoryID int64, limit int32, offset int32) ([]biz.Product, error) {
+func (r *ProductRepo) ListProductsByCategory(ctx context.Context, merchantID, categoryID int64, includeOffShelf bool, limit int32, offset int32) ([]biz.Product, error) {
 	version := readCacheGeneration(ctx, r.data.rdb, r.log, redisKey("product", "category", categoryID, "gen"))
-	key := generationCacheKey(version, redisKey("product", "category", categoryID, version.generation, merchantID, limit, offset))
+	key := generationCacheKey(version, redisKey("product", "category", categoryID, version.generation, merchantID, includeOffShelf, limit, offset))
 	return cacheAside(ctx, r.data, r.log, key, r.getListCache, r.setListCache, func() ([]biz.Product, error) {
-		rows, err := r.data.DB(ctx).ListProductsByCategory(ctx, db.ListProductsByCategoryParams{CategoryID: categoryID, MerchantID: optionalMerchantID(merchantID), LimitRows: limit, OffsetRows: offset})
+		rows, err := r.data.DB(ctx).ListProductsByCategory(ctx, db.ListProductsByCategoryParams{CategoryID: categoryID, IncludeOffShelf: includeOffShelf, MerchantID: optionalMerchantID(merchantID), LimitRows: limit, OffsetRows: offset})
 		if err != nil {
 			return nil, err
 		}
@@ -378,9 +380,9 @@ func parseMediaInfoJSON(data []byte) []biz.MediaInfo {
 	return result
 }
 
-func (r *ProductRepo) CountProducts(ctx context.Context, merchantID, categoryID int64) (int64, error) {
+func (r *ProductRepo) CountProducts(ctx context.Context, merchantID, categoryID int64, includeOffShelf bool) (int64, error) {
 	if categoryID > 0 {
-		return r.data.DB(ctx).CountProductsByCategory(ctx, db.CountProductsByCategoryParams{CategoryID: categoryID, MerchantID: optionalMerchantID(merchantID)})
+		return r.data.DB(ctx).CountProductsByCategory(ctx, db.CountProductsByCategoryParams{CategoryID: categoryID, IncludeOffShelf: includeOffShelf, MerchantID: optionalMerchantID(merchantID)})
 	}
-	return r.data.DB(ctx).CountProducts(ctx, optionalMerchantID(merchantID))
+	return r.data.DB(ctx).CountProducts(ctx, db.CountProductsParams{IncludeOffShelf: includeOffShelf, MerchantID: optionalMerchantID(merchantID)})
 }

@@ -84,7 +84,8 @@ type ProductRepo interface {
 	GetProduct(ctx context.Context, id int64) (*Product, error)
 	// GetProductForManagement bypasses the read cache for authorization decisions.
 	GetProductForManagement(ctx context.Context, id int64) (*Product, error)
-	ListProductPage(ctx context.Context, merchantID, categoryID int64, limit, offset int32) ([]Product, int64, error)
+	// ListProductPage: includeOffShelf is a merchant's management view.
+	ListProductPage(ctx context.Context, merchantID, categoryID int64, includeOffShelf bool, limit, offset int32) ([]Product, int64, error)
 	SoftDeleteProduct(ctx context.Context, id int64) error
 	UpdateProduct(ctx context.Context, id int64, categoryID int64, name string, price decimal.Decimal, discount decimal.Decimal, coverImage []MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error)
 	AdjustStock(context.Context, StockAdjustmentInput) (*StockAdjustment, error)
@@ -96,7 +97,9 @@ type ProductUsecase interface {
 	// always creates for themselves.
 	CreateProduct(ctx context.Context, actor Actor, merchantID, categoryID int64, name string, priceStr string, discountStr string, stock int32, status int16, coverImage MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error)
 	GetProduct(ctx context.Context, actor Actor, id int64) (*Product, error)
-	ListProducts(ctx context.Context, merchantID, categoryID int64, pageSize int32, page int32) ([]Product, int32, error)
+	// ListProducts: includeOffShelf is the merchant management view. The service
+	// grants it only to callers who manage the listed merchant.
+	ListProducts(ctx context.Context, merchantID, categoryID int64, includeOffShelf bool, pageSize int32, page int32) ([]Product, int32, error)
 	UpdateProduct(ctx context.Context, actor Actor, id int64, categoryID int64, name string, priceStr string, discountStr string, coverImage MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error)
 	AdjustStock(context.Context, Actor, StockAdjustmentInput) (*StockAdjustment, error)
 	UpdateProductStatus(ctx context.Context, actor Actor, id int64, status int32) error
@@ -186,12 +189,12 @@ func (uc *productUsecase) GetProduct(ctx context.Context, actor Actor, id int64)
 	return product, nil
 }
 
-func (uc *productUsecase) ListProducts(ctx context.Context, merchantID, categoryID int64, pageSize int32, page int32) ([]Product, int32, error) {
+func (uc *productUsecase) ListProducts(ctx context.Context, merchantID, categoryID int64, includeOffShelf bool, pageSize int32, page int32) ([]Product, int32, error) {
 	pagination, err := NewPage(page, pageSize)
 	if err != nil {
 		return nil, 0, err
 	}
-	ps, total, err := uc.repo.ListProductPage(ctx, merchantID, categoryID, pagination.Limit, pagination.Offset)
+	ps, total, err := uc.repo.ListProductPage(ctx, merchantID, categoryID, includeOffShelf, pagination.Limit, pagination.Offset)
 	return ps, int32(total), err
 }
 

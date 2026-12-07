@@ -34,12 +34,13 @@ WHERE id = $1
   AND deleted_at IS NULL
 FOR UPDATE;
 
--- 商品状态：0=下架，1=上架；分类商品列表仅展示上架商品。
+-- 商品状态：0=下架，1=上架。商品列表只展示上架商品；商户查看自己下架商品的
+-- 管理视图（include_off_shelf）由服务层按角色开启。
 -- name: ListProductsByCategory :many
 SELECT *
 FROM products
 WHERE category_id = sqlc.arg(category_id)
-  AND status = 1
+  AND (sqlc.arg(include_off_shelf)::boolean OR status = 1)
   AND deleted_at IS NULL
   AND (sqlc.narg(merchant_id)::bigint IS NULL OR merchant_id = sqlc.narg(merchant_id))
 ORDER BY id DESC
@@ -48,7 +49,8 @@ LIMIT sqlc.arg(limit_rows) OFFSET sqlc.arg(offset_rows);
 -- name: ListProducts :many
 SELECT *
 FROM products
-WHERE deleted_at IS NULL
+WHERE (sqlc.arg(include_off_shelf)::boolean OR status = 1)
+  AND deleted_at IS NULL
   AND (sqlc.narg(merchant_id)::bigint IS NULL OR merchant_id = sqlc.narg(merchant_id))
 ORDER BY id DESC
 LIMIT sqlc.arg(limit_rows) OFFSET sqlc.arg(offset_rows);
@@ -105,13 +107,14 @@ WHERE id = $1;
 -- name: CountProducts :one
 SELECT count(*)
 FROM products
-WHERE deleted_at IS NULL
+WHERE (sqlc.arg(include_off_shelf)::boolean OR status = 1)
+  AND deleted_at IS NULL
   AND (sqlc.narg(merchant_id)::bigint IS NULL OR merchant_id = sqlc.narg(merchant_id));
 
 -- name: CountProductsByCategory :one
 SELECT count(*)
 FROM products
 WHERE category_id = sqlc.arg(category_id)
-  AND status = 1
+  AND (sqlc.arg(include_off_shelf)::boolean OR status = 1)
   AND deleted_at IS NULL
   AND (sqlc.narg(merchant_id)::bigint IS NULL OR merchant_id = sqlc.narg(merchant_id));

@@ -49,12 +49,18 @@ func (q *Queries) AdjustProductStock(ctx context.Context, arg AdjustProductStock
 const countProducts = `-- name: CountProducts :one
 SELECT count(*)
 FROM products
-WHERE deleted_at IS NULL
-  AND ($1::bigint IS NULL OR merchant_id = $1)
+WHERE ($1::boolean OR status = 1)
+  AND deleted_at IS NULL
+  AND ($2::bigint IS NULL OR merchant_id = $2)
 `
 
-func (q *Queries) CountProducts(ctx context.Context, merchantID pgtype.Int8) (int64, error) {
-	row := q.db.QueryRow(ctx, countProducts, merchantID)
+type CountProductsParams struct {
+	IncludeOffShelf bool
+	MerchantID      pgtype.Int8
+}
+
+func (q *Queries) CountProducts(ctx context.Context, arg CountProductsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countProducts, arg.IncludeOffShelf, arg.MerchantID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -64,18 +70,19 @@ const countProductsByCategory = `-- name: CountProductsByCategory :one
 SELECT count(*)
 FROM products
 WHERE category_id = $1
-  AND status = 1
+  AND ($2::boolean OR status = 1)
   AND deleted_at IS NULL
-  AND ($2::bigint IS NULL OR merchant_id = $2)
+  AND ($3::bigint IS NULL OR merchant_id = $3)
 `
 
 type CountProductsByCategoryParams struct {
-	CategoryID int64
-	MerchantID pgtype.Int8
+	CategoryID      int64
+	IncludeOffShelf bool
+	MerchantID      pgtype.Int8
 }
 
 func (q *Queries) CountProductsByCategory(ctx context.Context, arg CountProductsByCategoryParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countProductsByCategory, arg.CategoryID, arg.MerchantID)
+	row := q.db.QueryRow(ctx, countProductsByCategory, arg.CategoryID, arg.IncludeOffShelf, arg.MerchantID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -261,20 +268,27 @@ func (q *Queries) IncrementProductStock(ctx context.Context, arg IncrementProduc
 const listProducts = `-- name: ListProducts :many
 SELECT id, merchant_id, category_id, name, price_minor, discount, stock, status, cover_image, media_assets, description, created_at, updated_at, deleted_at
 FROM products
-WHERE deleted_at IS NULL
-  AND ($1::bigint IS NULL OR merchant_id = $1)
+WHERE ($1::boolean OR status = 1)
+  AND deleted_at IS NULL
+  AND ($2::bigint IS NULL OR merchant_id = $2)
 ORDER BY id DESC
-LIMIT $3 OFFSET $2
+LIMIT $4 OFFSET $3
 `
 
 type ListProductsParams struct {
-	MerchantID pgtype.Int8
-	OffsetRows int32
-	LimitRows  int32
+	IncludeOffShelf bool
+	MerchantID      pgtype.Int8
+	OffsetRows      int32
+	LimitRows       int32
 }
 
 func (q *Queries) ListProducts(ctx context.Context, arg ListProductsParams) ([]Product, error) {
-	rows, err := q.db.Query(ctx, listProducts, arg.MerchantID, arg.OffsetRows, arg.LimitRows)
+	rows, err := q.db.Query(ctx, listProducts,
+		arg.IncludeOffShelf,
+		arg.MerchantID,
+		arg.OffsetRows,
+		arg.LimitRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -312,24 +326,27 @@ const listProductsByCategory = `-- name: ListProductsByCategory :many
 SELECT id, merchant_id, category_id, name, price_minor, discount, stock, status, cover_image, media_assets, description, created_at, updated_at, deleted_at
 FROM products
 WHERE category_id = $1
-  AND status = 1
+  AND ($2::boolean OR status = 1)
   AND deleted_at IS NULL
-  AND ($2::bigint IS NULL OR merchant_id = $2)
+  AND ($3::bigint IS NULL OR merchant_id = $3)
 ORDER BY id DESC
-LIMIT $4 OFFSET $3
+LIMIT $5 OFFSET $4
 `
 
 type ListProductsByCategoryParams struct {
-	CategoryID int64
-	MerchantID pgtype.Int8
-	OffsetRows int32
-	LimitRows  int32
+	CategoryID      int64
+	IncludeOffShelf bool
+	MerchantID      pgtype.Int8
+	OffsetRows      int32
+	LimitRows       int32
 }
 
-// 商品状态：0=下架，1=上架；分类商品列表仅展示上架商品。
+// 商品状态：0=下架，1=上架。商品列表只展示上架商品；商户查看自己下架商品的
+// 管理视图（include_off_shelf）由服务层按角色开启。
 func (q *Queries) ListProductsByCategory(ctx context.Context, arg ListProductsByCategoryParams) ([]Product, error) {
 	rows, err := q.db.Query(ctx, listProductsByCategory,
 		arg.CategoryID,
+		arg.IncludeOffShelf,
 		arg.MerchantID,
 		arg.OffsetRows,
 		arg.LimitRows,

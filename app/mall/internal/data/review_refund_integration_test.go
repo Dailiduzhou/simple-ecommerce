@@ -42,9 +42,9 @@ func TestReviewRefundPurposesAndCacheIntegration(t *testing.T) {
 				// Warm entity, category, all-products and both order-list projections.
 				_, err = products.GetProduct(f.ctx, f.productID)
 				require.NoError(t, err)
-				_, err = products.ListProducts(f.ctx, 0, 20, 0)
+				_, err = products.ListProducts(f.ctx, 0, false, 20, 0)
 				require.NoError(t, err)
-				_, err = products.ListProductsByCategory(f.ctx, 0, f.categoryID, 20, 0)
+				_, err = products.ListProductsByCategory(f.ctx, 0, f.categoryID, false, 20, 0)
 				require.NoError(t, err)
 				_, err = orders.ListOrdersByUser(f.ctx, f.userID, 20, 0)
 				require.NoError(t, err)
@@ -77,9 +77,9 @@ func TestReviewRefundPurposesAndCacheIntegration(t *testing.T) {
 				for _, byCategory := range []bool{false, true} {
 					var page []biz.Product
 					if byCategory {
-						page, err = products.ListProductsByCategory(f.ctx, 0, f.categoryID, 20, 0)
+						page, err = products.ListProductsByCategory(f.ctx, 0, f.categoryID, false, 20, 0)
 					} else {
-						page, err = products.ListProducts(f.ctx, 0, 20, 0)
+						page, err = products.ListProducts(f.ctx, 0, false, 20, 0)
 					}
 					require.NoError(t, err)
 					require.Len(t, page, 1)

@@ -35,7 +35,7 @@ type Querier interface {
 	CountOngoingOrdersByUser(ctx context.Context, userID int64) (int64, error)
 	CountOrdersByMerchant(ctx context.Context, arg CountOrdersByMerchantParams) (int64, error)
 	CountOrdersByUser(ctx context.Context, userID int64) (int64, error)
-	CountProducts(ctx context.Context, merchantID pgtype.Int8) (int64, error)
+	CountProducts(ctx context.Context, arg CountProductsParams) (int64, error)
 	CountProductsByCategory(ctx context.Context, arg CountProductsByCategoryParams) (int64, error)
 	CountSubCategories(ctx context.Context, parentID pgtype.Int8) (int64, error)
 	CreateCategory(ctx context.Context, arg CreateCategoryParams) (Category, error)
@@ -154,7 +154,8 @@ type Querier interface {
 	ListPaymentsByOrderForUpdate(ctx context.Context, orderID int64) ([]Payment, error)
 	ListPosts(ctx context.Context, arg ListPostsParams) ([]ListPostsRow, error)
 	ListProducts(ctx context.Context, arg ListProductsParams) ([]Product, error)
-	// 商品状态：0=下架，1=上架；分类商品列表仅展示上架商品。
+	// 商品状态：0=下架，1=上架。商品列表只展示上架商品；商户查看自己下架商品的
+	// 管理视图（include_off_shelf）由服务层按角色开启。
 	ListProductsByCategory(ctx context.Context, arg ListProductsByCategoryParams) ([]Product, error)
 	ListReconciliationActions(ctx context.Context, arg ListReconciliationActionsParams) ([]PaymentReconciliationAction, error)
 	ListReconciliationCases(ctx context.Context, arg ListReconciliationCasesParams) ([]Payment, error)
