@@ -17,6 +17,10 @@ release_dir="$(cd "$(dirname "$0")/.." && pwd)"
 env_file="$deploy_path/.env"
 [[ -f "$env_file" ]] || { echo "Create $env_file from deploy/test.env.example before deploying" >&2; exit 1; }
 chmod 600 "$env_file"
+# The image runs unprivileged, and tar applies the extracting user's umask to
+# these files. The configuration holds environment placeholders only, so it may
+# be readable by the container's user.
+chmod -R a+rX "$release_dir/app/mall/configs"
 # Also serialize manual deployments. util-linux/flock is a server prerequisite.
 exec 9>"$deploy_path/.deploy.lock"
 flock -n 9 || { echo 'Another test deployment is running' >&2; exit 1; }

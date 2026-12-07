@@ -12,6 +12,11 @@ services:
       POSTGRES_DB: ecommerce
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      # DML-only application account, created when the data volume is first
+      # initialised. mall connects with it; schema changes run through the
+      # migration DSN as POSTGRES_USER.
+      MALL_DATABASE_USER: ${MALL_DATABASE_USER:?set MALL_DATABASE_USER}
+      MALL_DATABASE_PASSWORD: ${MALL_DATABASE_PASSWORD:?set MALL_DATABASE_PASSWORD}
     mem_limit: 384m
     # Permit up to 128 MB of the host's existing swap during migrations/batch
     # jobs; this does not create swap or guarantee that peaks cannot OOM.
@@ -26,6 +31,7 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./deploy/postgres-init/01-mall-runtime-role.sh:/docker-entrypoint-initdb.d/01-mall-runtime-role.sh:ro
 
   redis:
     image: redis:7-alpine
@@ -79,6 +85,7 @@ services:
     volumes:
       - ./deploy/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
     mem_limit: 128m
+    restart: unless-stopped
     ports:
       - "127.0.0.1:14317:4317"
       - "127.0.0.1:9464:9464"
@@ -99,6 +106,7 @@ services:
       # stale timeseries after 15 days so the volume cannot grow unbounded.
       - --storage.tsdb.retention.time=15d
     mem_limit: 256m
+    restart: unless-stopped
     ports:
       - "127.0.0.1:9090:9090"
 
@@ -108,6 +116,7 @@ services:
     # the compactor enforces a retention window (see limits_config below).
     command: -config.file=/etc/loki/config.yaml
     mem_limit: 256m
+    restart: unless-stopped
     ports:
       - "127.0.0.1:3100:3100"
     volumes:
@@ -120,6 +129,7 @@ services:
     depends_on:
       - loki
     mem_limit: 128m
+    restart: unless-stopped
     volumes:
       - ./deploy/promtail.yaml:/etc/promtail/config.yaml:ro
       - mall_logs:/logs/mall:ro
@@ -136,6 +146,7 @@ services:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD}
     mem_limit: 256m
+    restart: unless-stopped
     ports:
       - "127.0.0.1:3000:3000"
     volumes:

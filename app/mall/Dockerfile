@@ -31,7 +31,13 @@ WORKDIR /app
 
 COPY --from=builder /bin/mall /app/mall
 
-RUN mkdir -p /app/logs
+# The service only reads /data and writes /app/logs; it never needs root.
+# It does not own its home or the binary directory. Configuration mounts must
+# stay readable by this uid (deploy-test.sh ensures it).
+RUN adduser -D -H -u 10001 -h /nonexistent -s /sbin/nologin mall && \
+    mkdir -p /app/logs && chown mall:mall /app/logs
+
+USER mall
 
 EXPOSE 8000 9000
 VOLUME /data/conf

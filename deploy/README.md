@@ -60,11 +60,41 @@ chmod 600 /opt/simple-ecommerce-test/.env
 - 前后端分离部署时保持 `HTTP_CORS_ALLOWED_ORIGINS=*`；前端 origin 固定后再收窄。
 - 启用支付时同步修改 `PAYMENT_CALLBACK_BASE_URL` 与 `ALIPAY_NOTIFY_URL` / `WECHAT_NOTIFY_URL`，它们必须是公网 API 域名，不能写 Docker 服务名。
 - PostgreSQL、Redis、Grafana 密码和三个不同的认证密钥，分别用 `openssl rand -hex 32` 生成。不要每次发布重新生成，尤其妥善保存 `AUTH_PHONE_SECRET`。
-- `DATABASE_SOURCE` 与数据库密码一致；特殊字符需要 URL 编码。`sslmode=disable` 仅用于不发布端口的本机受信 Docker 网络。建议正式运行时分离运行账号和迁移账号。
+- `DATABASE_SOURCE` 使用仅有 DML 权限的运行账号（`MALL_DATABASE_USER` / `MALL_DATABASE_PASSWORD`），`DATABASE_MIGRATION_SOURCE` 使用 `POSTGRES_USER`，详见下文"数据库运行账号"。密码特殊字符需要在 DSN 中 URL 编码。`sslmode=disable` 仅用于不发布端口的本机受信 Docker 网络。
 - 独立的 MinIO 管理员与应用账号；不能把 root 凭据用于应用。
 - 正常发布无需在 `.env` 固定 `MALL_IMAGE` / `MINIO_IMAGE`，workflow 会传入两个构建结果的 digest，覆盖旧值。服务器会自动拉取，不再要求预加载 MinIO 镜像。
 
 从旧版 `.env` 升级时，`WEB_DOMAIN`、`WEB_ROOT` 和 `APP_IS_PRODUCTION` 已不再读取，可以删除；前端的 DNS、静态目录和发布流程均不在本栈内。新增的 `HTTP_CORS_ALLOWED_ORIGINS` / `MINIO_API_CORS_ALLOW_ORIGIN` 缺省即为 `*`，但建议显式写入 `.env` 便于审计。
+
+### 数据库运行账号与镜像权限
+
+`mall` 镜像以非 root 用户（uid 10001）运行，并用仅有 DML 权限的账号连接数据库：它不能建表、改表或访问其他数据库，应用迁移与 River 迁移都走 `DATABASE_MIGRATION_SOURCE`（`POSTGRES_USER`，即 schema 的所有者）。
+
+- 全新数据卷：PostgreSQL 容器首次初始化时执行 `deploy/postgres-init/01-mall-runtime-role.sh`，创建 `MALL_DATABASE_USER` 并授权。迁移账号此后在该库创建的表和序列会自动授予该账号，无需再次授权。
+- 已有数据卷不会重跑初始化脚本。切换前以 `POSTGRES_USER` 执行一次下面的语句（角色名与密码同 `.env`，表所有者不是 `postgres` 时相应替换）：
+
+```sql
+CREATE ROLE mall_app LOGIN PASSWORD '<MALL_DATABASE_PASSWORD>' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+GRANT CONNECT ON DATABASE ecommerce TO mall_app;
+GRANT USAGE ON SCHEMA public TO mall_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO mall_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO mall_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mall_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO mall_app;
+```
+
+- 已有日志卷仍属于 root，非 root 进程无法写入文件日志（进程照常运行，仅文件日志缺失）。首次部署该镜像后执行一次：
+
+```bash
+cd /opt/simple-ecommerce-test/current && docker compose --project-name ecommerce-test \
+  --env-file /opt/simple-ecommerce-test/.env \
+  -f docker-compose.yml -f docker-compose.test.yml -f docker-compose.caddy.yml \
+  -f docker-compose.registry.yml exec -u root mall chown -R mall:mall /app/logs
+```
+
+`deploy-test.sh` 会在每次发布时把配置目录设为该用户可读；配置文件只含环境变量占位符，不含密钥。
 
 后端和 MinIO 共享一个 ACR 仓库，使用不同标签，不能使用相同标签互相覆盖：
 

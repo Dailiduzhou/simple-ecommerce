@@ -31,6 +31,11 @@ func TestServerDeployment(t *testing.T) {
 			root := t.TempDir()
 			release := filepath.Join(root, "releases", "new")
 			require.NoError(t, os.MkdirAll(filepath.Join(release, "deploy"), 0700))
+			// tar extracts with the deploy user's umask; the script must make the
+			// configuration readable for the image's unprivileged user.
+			configs := filepath.Join(release, "app", "mall", "configs")
+			require.NoError(t, os.MkdirAll(filepath.Join(configs, "certs"), 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(configs, "config.yaml"), []byte("# test"), 0600))
 			script, err := os.ReadFile("deploy-test.sh")
 			require.NoError(t, err)
 			scriptPath := filepath.Join(release, "deploy", "deploy-test.sh")
@@ -96,6 +101,14 @@ esac
 			}
 			if tc.wantOK {
 				require.Contains(t, string(log), " exec -T caddy sh -ec")
+				for path, want := range map[string]os.FileMode{
+					filepath.Join(release, "app", "mall", "configs"):                0755,
+					filepath.Join(release, "app", "mall", "configs", "config.yaml"): 0644,
+				} {
+					info, err := os.Stat(path)
+					require.NoError(t, err)
+					require.Equal(t, want, info.Mode().Perm(), "%s must be readable by the image's unprivileged user", path)
+				}
 			}
 			if tc.gatewayRC != "" {
 				// The gateway is verified before the storage hop that depends on it, and

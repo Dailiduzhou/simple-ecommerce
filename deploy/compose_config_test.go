@@ -3,6 +3,7 @@ package deploy_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -323,6 +324,7 @@ func TestTestEnvironmentCompose(t *testing.T) {
 				"MALL_IMAGE=ghcr.io/example/mall@sha256:"+strings.Repeat("a", 64),
 				"MALL_BIND_ADDRESS=127.0.0.1", "MALL_HTTP_PORT=8000",
 				"POSTGRES_PASSWORD=test-only", "REDIS_PASSWORD=test-only",
+				"MALL_DATABASE_PASSWORD=test-only",
 				"GRAFANA_ADMIN_PASSWORD=test-only",
 				"AUTH_ACCESS_TOKEN_SECRET="+strings.Repeat("a", 32),
 				"AUTH_REFRESH_TOKEN_SECRET="+strings.Repeat("b", 32),
@@ -333,12 +335,14 @@ func TestTestEnvironmentCompose(t *testing.T) {
 			require.NoError(t, err, "%s", output)
 			var compose struct {
 				Services map[string]struct {
-					Image       string
-					Build       any
-					PullPolicy  string      `json:"pull_policy"`
-					MemLimit    json.Number `json:"mem_limit"`
-					Environment map[string]string
-					Ports       []struct {
+					Image           string
+					Build           any
+					PullPolicy      string      `json:"pull_policy"`
+					MemLimit        json.Number `json:"mem_limit"`
+					Environment     map[string]string
+					StopGracePeriod string `json:"stop_grace_period"`
+					Restart         string `json:"restart"`
+					Ports           []struct {
 						HostIP    string `json:"host_ip"`
 						Target    int
 						Published string
@@ -369,6 +373,22 @@ func TestTestEnvironmentCompose(t *testing.T) {
 			require.Equal(t, "s3", mall.Environment["STORAGE_PROVIDER"])
 			require.NotEmpty(t, mall.Environment["STORAGE_ACCESS_KEY"])
 			require.Equal(t, "true", mall.Environment["STORAGE_PUBLIC_USE_TLS"])
+			// The application drains in-flight requests and River jobs for up to
+			// ~45 seconds on SIGTERM; Docker's default 10 seconds would SIGKILL it.
+			require.Equal(t, "1m0s", mall.StopGracePeriod, "mall must outlive its own drain time")
+			// The template connects with the DML-only account and reserves the
+			// superuser for migrations.
+			runtime, err := url.Parse(mall.Environment["DATABASE_SOURCE"])
+			require.NoError(t, err)
+			migration, err := url.Parse(mall.Environment["DATABASE_MIGRATION_SOURCE"])
+			require.NoError(t, err)
+			require.Equal(t, "mall_app", runtime.User.Username())
+			require.Equal(t, "postgres", migration.User.Username())
+			require.NotEmpty(t, compose.Services["postgres"].Environment["MALL_DATABASE_PASSWORD"])
+			// Long-lived infrastructure must come back after a restart.
+			for _, service := range []string{"otel-collector", "prometheus", "loki", "promtail", "grafana"} {
+				require.Equal(t, "unless-stopped", compose.Services[service].Restart, service)
+			}
 
 			if profile == "" {
 				require.NotContains(t, compose.Services, "minio", "must not manage an existing MinIO service")
@@ -522,6 +542,7 @@ func TestRegistryOverlayResolvesToACR(t *testing.T) {
 		"DEPENDENCY_REGISTRY="+registry,
 		"MALL_IMAGE="+mall, "MINIO_IMAGE="+minio,
 		"POSTGRES_PASSWORD=test-only", "REDIS_PASSWORD=test-only",
+		"MALL_DATABASE_PASSWORD=test-only",
 		"GRAFANA_ADMIN_PASSWORD=test-only",
 		"AUTH_ACCESS_TOKEN_SECRET="+strings.Repeat("a", 32),
 		"AUTH_REFRESH_TOKEN_SECRET="+strings.Repeat("b", 32),
