@@ -5,6 +5,7 @@ import (
 
 	pb "github.com/Dailiduzhou/simple-ecommerce/api/user/v1"
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/biz"
+	"github.com/go-kratos/kratos/v2/errors"
 	"github.com/go-kratos/kratos/v2/log"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -53,15 +54,19 @@ func (s *UserService) GetUser(ctx context.Context, req *pb.GetUserRequest) (*pb.
 	if err != nil {
 		return nil, err
 	}
-	if err := requireSelfOrAdmin(ctx, actor, req.Id); err != nil {
+	id, err := targetUserID(actor, req.Id)
+	if err != nil {
 		return nil, err
 	}
-	u, err := s.uc.GetUser(ctx, targetUserID(actor, req.Id))
+	if err := requireSelfOrAdmin(ctx, actor, id); err != nil {
+		return nil, err
+	}
+	u, err := s.uc.GetUser(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if u == nil {
-		return nil, pb.ErrorUserNotFound("user %d not found", req.Id)
+		return nil, pb.ErrorUserNotFound("user %d not found", id)
 	}
 	return &pb.UserInfo{
 		Id:        u.ID,
@@ -77,15 +82,19 @@ func (s *UserService) UpdateUser(ctx context.Context, req *pb.UpdateUserRequest)
 	if err != nil {
 		return nil, err
 	}
-	if err := requireSelfOrAdmin(ctx, actor, req.Id); err != nil {
+	id, err := targetUserID(actor, req.Id)
+	if err != nil {
 		return nil, err
 	}
-	u, err := s.uc.UpdateUser(ctx, targetUserID(actor, req.Id), req.Nickname, req.RealName)
+	if err := requireSelfOrAdmin(ctx, actor, id); err != nil {
+		return nil, err
+	}
+	u, err := s.uc.UpdateUser(ctx, id, req.Nickname, req.RealName)
 	if err != nil {
 		return nil, err
 	}
 	if u == nil {
-		return nil, pb.ErrorUserNotFound("user %d not found", req.Id)
+		return nil, pb.ErrorUserNotFound("user %d not found", id)
 	}
 	return &pb.UserInfo{
 		Id:       u.ID,
@@ -111,26 +120,34 @@ func (s *UserService) DeleteUser(ctx context.Context, req *pb.DeleteUserRequest)
 	if err != nil {
 		return nil, err
 	}
-	if err := requireSelfOrAdmin(ctx, actor, req.Id); err != nil {
+	id, err := targetUserID(actor, req.Id)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireSelfOrAdmin(ctx, actor, id); err != nil {
 		return nil, err
 	}
 	// Deleting another account is a back-office action; the usecase still
 	// refuses removing the last administrator and the database still decides
 	// whether retained history allows the physical delete.
-	err = s.uc.DeleteUser(ctx, actor, targetUserID(actor, req.Id))
-	if err != nil {
-		s.log.WithContext(ctx).Errorf("Error deleting User %d", req.Id)
+	if err := s.uc.DeleteUser(ctx, actor, id); err != nil {
+		s.log.WithContext(ctx).Errorf("Error deleting User %d", id)
 		return nil, err
 	}
 	return &pb.DeleteUserReply{}, nil
 }
 
-// targetUserID resolves the path id, where 0 is the conventional "me".
-func targetUserID(actor biz.Actor, requested int64) int64 {
-	if requested <= 0 {
-		return actor.ID
+// targetUserID resolves the path id, where 0 is the conventional "me". Any
+// other value must be a real id: a negative one is a client error, never an
+// alias for the caller.
+func targetUserID(actor biz.Actor, requested int64) (int64, error) {
+	if requested == 0 {
+		return actor.ID, nil
 	}
-	return requested
+	if requested < 0 {
+		return 0, errors.BadRequest("USER_ID_INVALID", "user id must be a positive integer, or 0 for the current user")
+	}
+	return requested, nil
 }
 
 // UpdateUserRole is the only supported way to grant merchant or administrator
