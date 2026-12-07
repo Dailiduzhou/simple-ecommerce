@@ -23,6 +23,14 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Vet
+        run: go vet ./...
+
+      # Fails when a query or schema edit was committed without `sqlc generate`.
+      - name: Check generated SQL code is current
+        run: go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 diff
+        working-directory: app/mall
+
       - name: Run tests
         run: go test -race -coverprofile=coverage.out -covermode=atomic ./...
 
