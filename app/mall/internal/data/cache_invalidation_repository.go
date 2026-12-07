@@ -21,18 +21,35 @@ func NewCacheInvalidationRepo(data *Data, tx biz.TxManager, logger log.Logger) *
 
 var _ biz.CacheInvalidationRepo = (*CacheInvalidationRepo)(nil)
 
+// FlushCacheInvalidations removes up to limit pending rows in one batch and
+// then up to limit expired rows. It returns how many rows it removed: a full
+// count tells the caller that more rows are waiting. Expired rows are pruned
+// in both modes so a backlog older than a day cannot grow without bound.
 func (r *CacheInvalidationRepo) FlushCacheInvalidations(ctx context.Context, limit int32) (int, error) {
 	if limit < 1 || limit > 1000 {
 		return 0, fmt.Errorf("cache invalidation batch must be between 1 and 1000")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if r.data.rdb == nil {
-		// Leave recent records for peers still serving cached projections. An
-		// expired row is pruned, not counted as a Redis recovery.
-		_, err := r.data.DB(ctx).PruneExpiredCacheInvalidations(ctx, limit)
+	removed := 0
+	if r.data.rdb != nil {
+		count, err := r.flush(ctx, limit)
+		if err != nil {
+			return 0, err
+		}
+		removed += count
+	}
+	// Keep recent records for peers still serving cached projections.
+	pruned, err := r.data.DB(ctx).PruneExpiredCacheInvalidations(ctx, limit)
+	if err != nil {
 		return 0, err
 	}
+	return removed + int(pruned), nil
+}
+
+// The row locks are held until Redis acknowledges the batch. A failed update or
+// database commit leaves the batch retryable.
+func (r *CacheInvalidationRepo) flush(ctx context.Context, limit int32) (int, error) {
 	count := 0
 	err := r.tx.InTx(ctx, func(ctx context.Context) error {
 		q := r.data.DB(ctx)
@@ -46,8 +63,6 @@ func (r *CacheInvalidationRepo) FlushCacheInvalidations(ctx context.Context, lim
 			ids[i] = row.ID
 			batch.add(row.GenerationKeys, nil)
 		}
-		// Keep the row locks until the Redis update succeeds. A failed update
-		// or database commit leaves the batch retryable.
 		if err := batch.flush(); err != nil {
 			return err
 		}
@@ -57,8 +72,5 @@ func (r *CacheInvalidationRepo) FlushCacheInvalidations(ctx context.Context, lim
 		count = len(rows)
 		return nil
 	})
-	if err != nil {
-		return 0, err
-	}
-	return count, nil
+	return count, err
 }

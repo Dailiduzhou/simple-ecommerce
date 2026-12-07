@@ -67,7 +67,7 @@ func TestCachelessWorkerPrunesOnlyExpiredInvalidationsInBatchesIntegration(t *te
 	recovery := NewCacheInvalidationRepo(&databaseOnly, f.tx, log.DefaultLogger)
 	count, err := recovery.FlushCacheInvalidations(f.ctx, 1)
 	require.NoError(t, err)
-	require.Zero(t, count, "pruning is not Redis recovery")
+	require.Equal(t, 1, count, "a pruned expired row counts as drain progress, so the worker keeps going")
 	require.Equal(t, []int64{oldest, initial[2]}, staleIDs(), "skip the locked row and remove just one expired row")
 	require.NoError(t, tx.Rollback(f.ctx))
 	_, err = recovery.FlushCacheInvalidations(f.ctx, 2)
