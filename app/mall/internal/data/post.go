@@ -198,6 +198,13 @@ func (r *PostRepo) replaceImages(ctx context.Context, uid, postID int64, ids []i
 		if m.Status != "ready" {
 			return mediav1.ErrorMediaNotReady("image has not been verified")
 		}
+		productBound, e := q.HasProductMediaBinding(ctx, id)
+		if e != nil {
+			return e
+		}
+		if productBound {
+			return mediav1.ErrorMediaNotReady("image is already bound to a product")
+		}
 		bound, e := q.GetMediaBinding(ctx, id)
 		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 			return e

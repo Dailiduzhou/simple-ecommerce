@@ -344,17 +344,22 @@ func (r *PaymentRepo) RecordReconciliationFailure(ctx context.Context, failure b
 }
 
 func createReconciliationFailure(ctx context.Context, q db.Querier, failure biz.ReconciliationFailure) error {
-	jobID := pgtype.Int8{}
-	if failure.RiverJobID != nil {
-		jobID = pgtype.Int8{Int64: *failure.RiverJobID, Valid: true}
-	}
 	reason := failure.Reason
 	if reason == "" {
 		reason = "job_exhausted"
 	}
-	_, err := q.CreatePaymentReconciliationFailure(ctx, db.CreatePaymentReconciliationFailureParams{
+	if failure.RiverJobID != nil {
+		_, err := q.CreatePaymentReconciliationFailure(ctx, db.CreatePaymentReconciliationFailureParams{
+			PaymentID: failure.PaymentID, Provider: failure.Provider, Reason: reason,
+			RiverJobID: pgtype.Int8{Int64: *failure.RiverJobID, Valid: true}, Attempt: int32(max(1, failure.Attempt)), LastError: failure.LastError,
+		})
+		return err
+	}
+	// Without a job id (callback retries) the job-id index cannot deduplicate;
+	// the open (payment, reason) row absorbs every retry.
+	_, err := q.UpsertOpenReconciliationFailure(ctx, db.UpsertOpenReconciliationFailureParams{
 		PaymentID: failure.PaymentID, Provider: failure.Provider, Reason: reason,
-		RiverJobID: jobID, Attempt: int32(max(1, failure.Attempt)), LastError: failure.LastError,
+		Attempt: int32(max(1, failure.Attempt)), LastError: failure.LastError,
 	})
 	return err
 }

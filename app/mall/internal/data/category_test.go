@@ -256,6 +256,20 @@ func TestCategoryRepo_DeleteCategory_RefusesWhenProductsReferenceIt(t *testing.T
 	require.ErrorIs(t, repo.DeleteCategory(context.Background(), 3), biz.ErrCategoryHasProducts)
 }
 
+// A parent deleted between the usecase's existence check and this insert
+// still trips the foreign key; that race is the same not-found answer.
+func TestCategoryRepo_CreateCategory_MapsDeletedParentRace(t *testing.T) {
+	q := mockdb.NewMockQuerier(gomock.NewController(t))
+	q.EXPECT().CreateCategory(gomock.Any(), gomock.Any()).Return(db.Category{}, &pgconn.PgError{
+		Code: "23503", ConstraintName: "fk_category_parent",
+	})
+	d := newTestData(t, q, miniredis.RunT(t))
+	repo := NewCategoryRepo(d, log.DefaultLogger)
+	_, err := repo.CreateCategory(context.Background(), 3, "orphan", 0)
+	require.ErrorIs(t, err, biz.ErrCategoryNotFound)
+	require.Zero(t, d.rdb.Exists(context.Background(), cacheGenerationStorageKey(categoryListGenerationKey)).Val(), "a failed insert must not advance the list generation")
+}
+
 func TestCategoryRepo_DeleteCategory_ReportsMissingCategory(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockQ := mockdb.NewMockQuerier(ctrl)

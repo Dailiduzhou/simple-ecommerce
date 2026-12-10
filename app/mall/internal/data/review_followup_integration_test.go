@@ -19,7 +19,7 @@ func TestProductCreationRequiresMerchantRoleIntegration(t *testing.T) {
 	products := biz.NewProductUsecase(NewProductRepo(f.data, f.tx, log.DefaultLogger), log.DefaultLogger)
 	admin := biz.Actor{ID: f.userID, Role: biz.RoleAdmin}
 	create := func(merchantID int64) (*biz.Product, error) {
-		return products.CreateProduct(f.ctx, admin, merchantID, f.categoryID, "test product", "10.00", "1", 1, 1, "", nil, "")
+		return products.CreateProduct(f.ctx, admin, merchantID, f.categoryID, "test product", "10.00", "1", 1, 1, biz.MediaInfo{}, nil, "")
 	}
 	_, err := create(f.userID)
 	require.Equal(t, "PRODUCT_MERCHANT_ROLE_INVALID", errors.Reason(err))
@@ -72,12 +72,12 @@ func TestPaginationCountAndItemsShareSnapshotAndCacheIntegration(t *testing.T) {
 			_, err := f.pool.Exec(f.ctx, `INSERT INTO products(merchant_id,category_id,name,stock,status) VALUES($1,$2,'concurrent',1,1)`, f.merchantID, f.categoryID)
 			require.NoError(t, err)
 		}}, log.DefaultLogger)
-		page, total, err := products.ListProductPage(f.ctx, f.merchantID, f.categoryID, 1, 1)
+		page, total, err := products.ListProductPage(f.ctx, f.merchantID, f.categoryID, false, 1, 1)
 		require.NoError(t, err)
 		require.Empty(t, page)
 		require.EqualValues(t, 1, total)
 		products = NewProductRepo(f.data, f.tx, log.DefaultLogger)
-		page, total, err = products.ListProductPage(f.ctx, f.merchantID, f.categoryID, 1, 1)
+		page, total, err = products.ListProductPage(f.ctx, f.merchantID, f.categoryID, false, 1, 1)
 		require.NoError(t, err)
 		require.Len(t, page, 1)
 		require.EqualValues(t, 2, total)

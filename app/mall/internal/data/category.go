@@ -31,6 +31,12 @@ func (r *CategoryRepo) CreateCategory(ctx context.Context, parentID int64, name 
 		SortOrder: sortOrder,
 	})
 	if err != nil {
+		var pgErr *pgconn.PgError
+		// The usecase checks the parent first; a concurrent delete can still
+		// remove it between that check and this insert.
+		if stderrors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "fk_category_parent" {
+			return nil, biz.ErrCategoryNotFound
+		}
 		return nil, err
 	}
 	bizCategory := toBizCategory(c)

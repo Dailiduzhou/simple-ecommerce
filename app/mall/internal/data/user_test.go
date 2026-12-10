@@ -292,6 +292,19 @@ func TestUserRepo_UpdateUser_RefreshesCaches(t *testing.T) {
 	assert.Equal(t, "real", byPhone.RealName)
 }
 
+// An UPDATE ... RETURNING that matches no row is a missing account, not the
+// pgx.ErrNoRows text the client used to receive with a 500.
+func TestUserRepo_UpdateUserMissingRowIsNotFoundAndKeepsCache(t *testing.T) {
+	mockQ := mockdb.NewMockQuerier(gomock.NewController(t))
+	mockQ.EXPECT().UpdateUser(gomock.Any(), db.UpdateUserParams{ID: 5, Nickname: "new", RealName: ""}).Return(db.User{}, pgx.ErrNoRows)
+	d := newTestData(t, mockQ, miniredis.RunT(t))
+	repo := NewUserRepo(d, log.DefaultLogger)
+	profile, err := repo.UpdateUser(context.Background(), 5, "new", "")
+	require.NoError(t, err)
+	require.Nil(t, profile)
+	require.Zero(t, d.rdb.Exists(context.Background(), cacheGenerationStorageKey(userGenerationKey(5))).Val())
+}
+
 func TestUserRepo_DeleteUser_ClearsCaches(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockQ := mockdb.NewMockQuerier(ctrl)

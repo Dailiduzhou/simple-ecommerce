@@ -49,6 +49,7 @@ service Mall {
       body: "*"
     };
   }
+  // Off-shelf products are visible only to their owning merchant and administrators; other callers receive PRODUCT_NOT_FOUND.
   rpc GetProduct (GetProductRequest) returns (Product) {
     option (google.api.http) = {
       get: "/v1/products/{id}"
@@ -159,6 +160,11 @@ message MediaInfo {
   string object_key = 3;
   string content_type = 4;
   int64 size = 5;
+  // For product images only: ID from a completed image upload owned by the
+  // product's merchant. The upload must be unexpired and unbound, or already bound to this product.
+  // When set, the submitted URL and metadata are ignored. Use GetImage
+  // (GET /v1/media/images/{id}) to fetch a short-lived read URL; do not save that URL as an external image.
+  int64 media_id = 6 [(buf.validate.field).int64.gte = 0];
 }
 
 message Product {
@@ -179,6 +185,9 @@ message Product {
   // Account that owns and sells this product. Merchants may only modify
   // products carrying their own id; administrators may act on any merchant.
   int64  merchant_id = 13;
+  // Managed cover image. When set, use GetImage to resolve the read URL instead
+  // of cover_image, which is reserved for external URLs.
+  int64  cover_media_id = 14;
 }
 
 message CreateProductRequest {
@@ -193,6 +202,8 @@ message CreateProductRequest {
   string cover_image  = 6 [(buf.validate.field).string.max_bytes = 4096];
   repeated MediaInfo media_assets = 7 [(buf.validate.field).repeated.max_items = 9];
   string description  = 8 [(buf.validate.field).string.max_len = 10000];
+  // Completed upload owned by the product's merchant; takes precedence over cover_image.
+  int64  cover_media_id = 10 [(buf.validate.field).int64.gte = 0];
 }
 
 message GetProductRequest {
@@ -222,6 +233,9 @@ message UpdateProductRequest {
   string cover_image  = 7 [(buf.validate.field).string.max_bytes = 4096];
   repeated MediaInfo media_assets = 8 [(buf.validate.field).repeated.max_items = 9];
   string description  = 9 [(buf.validate.field).string.max_len = 10000];
+  // Completed upload owned by the product's merchant; takes precedence over cover_image.
+  // Clearing both cover fields removes the current cover.
+  int64  cover_media_id = 10 [(buf.validate.field).int64.gte = 0];
 }
 
 message UpdateProductStatusRequest {

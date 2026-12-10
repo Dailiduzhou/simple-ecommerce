@@ -5,15 +5,42 @@ import (
 	"testing"
 	"time"
 
+	userv1 "github.com/Dailiduzhou/simple-ecommerce/api/user/v1"
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/biz"
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/data/db"
 	mockdb "github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/data/db/mock"
 	"github.com/alicebob/miniredis/v2"
+	"github.com/golang/mock/gomock"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
-	"github.com/golang/mock/gomock"
 )
+
+// History writes take only the user FK lock (FOR KEY SHARE): the same user's
+// views stop serializing behind each other and behind address default
+// switches, while account deletion (user row FOR UPDATE) still cannot race
+// the insert.
+func TestBrowsingHistoryWriteTakesTheUserForeignKeyLock(t *testing.T) {
+	q := mockdb.NewMockQuerier(gomock.NewController(t))
+	gomock.InOrder(
+		q.EXPECT().LockUserForReference(gomock.Any(), int64(3)).Return(int64(3), nil),
+		q.EXPECT().RecordProductView(gomock.Any(), db.RecordProductViewParams{UserID: 3, ProductID: 7}).Return(db.ProductBrowsingHistory{LastViewedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true}}, nil),
+	)
+	d := newTestData(t, q, miniredis.RunT(t))
+	repo := NewBrowsingHistoryRepo(d, testTxManager{q: q}, biz.CommunityPolicy{})
+	_, err := repo.Record(context.Background(), 3, 7)
+	require.NoError(t, err)
+}
+
+func TestBrowsingHistoryWriteRejectsDeletedUser(t *testing.T) {
+	q := mockdb.NewMockQuerier(gomock.NewController(t))
+	q.EXPECT().LockUserForReference(gomock.Any(), int64(3)).Return(int64(0), pgx.ErrNoRows)
+	d := newTestData(t, q, miniredis.RunT(t))
+	repo := NewBrowsingHistoryRepo(d, testTxManager{q: q}, biz.CommunityPolicy{})
+	_, err := repo.Record(context.Background(), 3, 7)
+	require.True(t, userv1.IsUnauthorized(err))
+}
 
 func TestBrowsingHistoryListMapsEffectivePrice(t *testing.T) {
 	ctrl := gomock.NewController(t)

@@ -23,6 +23,14 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Vet
+        run: go vet ./...
+
+      # Fails when a query or schema edit was committed without `sqlc generate`.
+      - name: Check generated SQL code is current
+        run: go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 diff
+        working-directory: app/mall
+
       - name: Run tests
         run: go test -race -coverprofile=coverage.out -covermode=atomic ./...
 
@@ -115,6 +123,7 @@ jobs:
       MALL_IMAGE: registry.example.com/example/aiyoung@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       MINIO_IMAGE: registry.example.com/example/aiyoung@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
       POSTGRES_PASSWORD: ci-config-only
+      MALL_DATABASE_PASSWORD: ci-config-only
       REDIS_PASSWORD: ci-config-only
       GRAFANA_ADMIN_PASSWORD: ci-config-only
       AUTH_ACCESS_TOKEN_SECRET: ci-config-access-not-a-runtime-secret

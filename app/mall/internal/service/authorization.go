@@ -56,9 +56,10 @@ func requireResourceOwner(ctx context.Context, actor biz.Actor, requestedUserID 
 }
 
 // requireSelfOrAdmin is the back-office variant: administrators may read or
-// modify another account, ordinary users only their own.
-func requireSelfOrAdmin(ctx context.Context, actor biz.Actor, requestedUserID int64) error {
-	if requestedUserID == 0 || requestedUserID == actor.ID {
+// modify another account, ordinary users only their own. targetUserID is
+// already resolved; callers reject 0 and negative ids before this check.
+func requireSelfOrAdmin(ctx context.Context, actor biz.Actor, targetUserID int64) error {
+	if targetUserID == actor.ID {
 		return nil
 	}
 	if actor.IsAdmin() {

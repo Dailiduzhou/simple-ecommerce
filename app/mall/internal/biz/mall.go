@@ -70,6 +70,7 @@ type Product struct {
 }
 
 type MediaInfo struct {
+	MediaID     int64 `json:",omitempty"`
 	OssURL      string
 	BucketName  string
 	ObjectKey   string
@@ -83,7 +84,8 @@ type ProductRepo interface {
 	GetProduct(ctx context.Context, id int64) (*Product, error)
 	// GetProductForManagement bypasses the read cache for authorization decisions.
 	GetProductForManagement(ctx context.Context, id int64) (*Product, error)
-	ListProductPage(ctx context.Context, merchantID, categoryID int64, limit, offset int32) ([]Product, int64, error)
+	// ListProductPage: includeOffShelf is a merchant's management view.
+	ListProductPage(ctx context.Context, merchantID, categoryID int64, includeOffShelf bool, limit, offset int32) ([]Product, int64, error)
 	SoftDeleteProduct(ctx context.Context, id int64) error
 	UpdateProduct(ctx context.Context, id int64, categoryID int64, name string, price decimal.Decimal, discount decimal.Decimal, coverImage []MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error)
 	AdjustStock(context.Context, StockAdjustmentInput) (*StockAdjustment, error)
@@ -93,10 +95,12 @@ type ProductRepo interface {
 type ProductUsecase interface {
 	// CreateProduct: an administrator must name the owning merchant; a merchant
 	// always creates for themselves.
-	CreateProduct(ctx context.Context, actor Actor, merchantID, categoryID int64, name string, priceStr string, discountStr string, stock int32, status int16, coverImage string, mediaAssets []MediaInfo, descrption string) (*Product, error)
-	GetProduct(ctx context.Context, id int64) (*Product, error)
-	ListProducts(ctx context.Context, merchantID, categoryID int64, pageSize int32, page int32) ([]Product, int32, error)
-	UpdateProduct(ctx context.Context, actor Actor, id int64, categoryID int64, name string, priceStr string, discountStr string, coverImage string, mediaAssets []MediaInfo, descrption string) (*Product, error)
+	CreateProduct(ctx context.Context, actor Actor, merchantID, categoryID int64, name string, priceStr string, discountStr string, stock int32, status int16, coverImage MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error)
+	GetProduct(ctx context.Context, actor Actor, id int64) (*Product, error)
+	// ListProducts: includeOffShelf is the merchant management view. The service
+	// grants it only to callers who manage the listed merchant.
+	ListProducts(ctx context.Context, merchantID, categoryID int64, includeOffShelf bool, pageSize int32, page int32) ([]Product, int32, error)
+	UpdateProduct(ctx context.Context, actor Actor, id int64, categoryID int64, name string, priceStr string, discountStr string, coverImage MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error)
 	AdjustStock(context.Context, Actor, StockAdjustmentInput) (*StockAdjustment, error)
 	UpdateProductStatus(ctx context.Context, actor Actor, id int64, status int32) error
 	DeleteProduct(ctx context.Context, actor Actor, id int64) error
@@ -134,7 +138,7 @@ func NewProductUsecase(repo ProductRepo, logger log.Logger) ProductUsecase {
 	return &productUsecase{repo: repo, log: log.NewHelper(logger)}
 }
 
-func (uc *productUsecase) CreateProduct(ctx context.Context, actor Actor, merchantID, categoryID int64, name string, priceStr string, discountStr string, stock int32, status int16, coverImage string, mediaAssets []MediaInfo, descrption string) (*Product, error) {
+func (uc *productUsecase) CreateProduct(ctx context.Context, actor Actor, merchantID, categoryID int64, name string, priceStr string, discountStr string, stock int32, status int16, coverImage MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error) {
 	if err := actor.Require(CapManageCatalog); err != nil {
 		return nil, err
 	}
@@ -164,7 +168,7 @@ func (uc *productUsecase) CreateProduct(ctx context.Context, actor Actor, mercha
 	if err != nil {
 		return nil, err
 	}
-	cover := mediaFromCoverURL(coverImage)
+	cover := productCover(coverImage)
 	name, err = ValidateProductInput(categoryID, name, descrption, cover, mediaAssets)
 	if err != nil {
 		return nil, err
@@ -172,20 +176,29 @@ func (uc *productUsecase) CreateProduct(ctx context.Context, actor Actor, mercha
 	return uc.repo.CreateProduct(ctx, merchantID, categoryID, name, price, discount, stock, status, cover, mediaAssets, descrption)
 }
 
-func (uc *productUsecase) GetProduct(ctx context.Context, id int64) (*Product, error) {
-	return uc.repo.GetProduct(ctx, id)
+func (uc *productUsecase) GetProduct(ctx context.Context, actor Actor, id int64) (*Product, error) {
+	// Cache invalidation is eventually consistent on failure. Decide visibility
+	// using the authoritative row, not a potentially stale on-shelf snapshot.
+	product, err := uc.repo.GetProductForManagement(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if product == nil || (ProductStatus(product.Status) != ProductOnShelf && !actor.CanManageMerchant(product.MerchantID)) {
+		return nil, ErrProductNotFound
+	}
+	return product, nil
 }
 
-func (uc *productUsecase) ListProducts(ctx context.Context, merchantID, categoryID int64, pageSize int32, page int32) ([]Product, int32, error) {
+func (uc *productUsecase) ListProducts(ctx context.Context, merchantID, categoryID int64, includeOffShelf bool, pageSize int32, page int32) ([]Product, int32, error) {
 	pagination, err := NewPage(page, pageSize)
 	if err != nil {
 		return nil, 0, err
 	}
-	ps, total, err := uc.repo.ListProductPage(ctx, merchantID, categoryID, pagination.Limit, pagination.Offset)
+	ps, total, err := uc.repo.ListProductPage(ctx, merchantID, categoryID, includeOffShelf, pagination.Limit, pagination.Offset)
 	return ps, int32(total), err
 }
 
-func (uc *productUsecase) UpdateProduct(ctx context.Context, actor Actor, id int64, categoryID int64, name string, priceStr string, discountStr string, coverImage string, mediaAssets []MediaInfo, descrption string) (*Product, error) {
+func (uc *productUsecase) UpdateProduct(ctx context.Context, actor Actor, id int64, categoryID int64, name string, priceStr string, discountStr string, coverImage MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error) {
 	// Reject malformed client input before loading the row: a 400 about the
 	// caller's own payload cannot leak another merchant's product existence.
 	price, err := ParseProductPrice(priceStr)
@@ -196,7 +209,7 @@ func (uc *productUsecase) UpdateProduct(ctx context.Context, actor Actor, id int
 	if err != nil {
 		return nil, err
 	}
-	cover := mediaFromCoverURL(coverImage)
+	cover := productCover(coverImage)
 	name, err = ValidateProductInput(categoryID, name, descrption, cover, mediaAssets)
 	if err != nil {
 		return nil, err
@@ -222,6 +235,13 @@ func (uc *productUsecase) DeleteProduct(ctx context.Context, actor Actor, id int
 		return err
 	}
 	return uc.repo.SoftDeleteProduct(ctx, id)
+}
+
+func productCover(cover MediaInfo) []MediaInfo {
+	if cover == (MediaInfo{}) {
+		return nil
+	}
+	return []MediaInfo{cover}
 }
 
 func mediaFromCoverURL(coverURL string) []MediaInfo {
@@ -275,7 +295,23 @@ func NewCategoryUsecase(repo CategoryRepo, logger log.Logger) CategoryUsecase {
 	return &categoryUsecase{repo: repo, log: log.NewHelper(logger)}
 }
 
-func (uc *categoryUsecase) CreateCategory(ctx context.Context, parentID int64, name string, sortOrder int32) (*Category, error) {
+func (uc *categoryUsecase) CreateCategory(ctx context.Context, parentID int64, rawName string, sortOrder int32) (*Category, error) {
+	if parentID < 0 {
+		return nil, errors.BadRequest("CATEGORY_PARENT_INVALID", "parent_id must be a positive category id or 0 for a top-level category")
+	}
+	name, err := validateCategoryName(rawName)
+	if err != nil {
+		return nil, err
+	}
+	if parentID > 0 {
+		parent, err := uc.repo.GetCategory(ctx, parentID)
+		if err != nil {
+			return nil, err
+		}
+		if parent == nil {
+			return nil, mallv1.ErrorCategoryNotFound("parent category %d not found", parentID)
+		}
+	}
 	return uc.repo.CreateCategory(ctx, parentID, name, sortOrder)
 }
 
@@ -294,7 +330,11 @@ func (uc *categoryUsecase) ListCategories(ctx context.Context, parentID int64, p
 	return uc.repo.ListTopCategories(ctx, p.Limit, p.Offset)
 }
 
-func (uc *categoryUsecase) UpdateCategory(ctx context.Context, id int64, name string, sortOrder int32) (*Category, error) {
+func (uc *categoryUsecase) UpdateCategory(ctx context.Context, id int64, rawName string, sortOrder int32) (*Category, error) {
+	name, err := validateCategoryName(rawName)
+	if err != nil {
+		return nil, err
+	}
 	return uc.repo.UpdateCategory(ctx, id, name, sortOrder)
 }
 
@@ -343,11 +383,15 @@ func NewEventUsecase(repo EventRepo, logger log.Logger) EventUsecase {
 	return &eventUsecase{repo: repo, log: log.NewHelper(logger)}
 }
 
-func (uc *eventUsecase) CreateEvent(ctx context.Context, name string, status int16, coverImage string, mediaAssets []MediaInfo, description string, startAt time.Time, endAt time.Time) (*Event, error) {
+func (uc *eventUsecase) CreateEvent(ctx context.Context, rawName string, status int16, coverImage string, mediaAssets []MediaInfo, description string, startAt time.Time, endAt time.Time) (*Event, error) {
 	if err := ValidateEventStatus(int32(status)); err != nil {
 		return nil, err
 	}
 	if err := validateEventWindow(startAt, endAt); err != nil {
+		return nil, err
+	}
+	name, err := validateEventName(rawName)
+	if err != nil {
 		return nil, err
 	}
 	cover := mediaFromCoverURL(coverImage)
@@ -380,8 +424,12 @@ func (uc *eventUsecase) ListEvents(ctx context.Context, status *int32, pageSize 
 	return uc.repo.ListEvents(ctx, status, pagination.Limit, pagination.Offset)
 }
 
-func (uc *eventUsecase) UpdateEvent(ctx context.Context, id int64, name string, coverImage string, mediaAssets []MediaInfo, description string, startAt time.Time, endAt time.Time) (*Event, error) {
+func (uc *eventUsecase) UpdateEvent(ctx context.Context, id int64, rawName string, coverImage string, mediaAssets []MediaInfo, description string, startAt time.Time, endAt time.Time) (*Event, error) {
 	if err := validateEventWindow(startAt, endAt); err != nil {
+		return nil, err
+	}
+	name, err := validateEventName(rawName)
+	if err != nil {
 		return nil, err
 	}
 	cover := mediaFromCoverURL(coverImage)

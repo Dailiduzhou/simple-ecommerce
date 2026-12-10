@@ -10,6 +10,7 @@ import (
 	communityv1 "github.com/Dailiduzhou/simple-ecommerce/api/community/v1"
 	mediav1 "github.com/Dailiduzhou/simple-ecommerce/api/media/v1"
 	userv1 "github.com/Dailiduzhou/simple-ecommerce/api/user/v1"
+	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/biz"
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/conf"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
@@ -47,6 +48,23 @@ func TestWriteRateLimitIsAtomicAndExpires(t *testing.T) {
 	require.True(t, mediav1.IsRateLimited(l.Allow(ctx, 100, "ip", communityv1.OperationCommunityCreatePost)))
 	require.NoError(t, l.Allow(ctx, 1, "ip", communityv1.OperationCommunityGetPost))
 	require.NoError(t, l.Allow(ctx, 1, "other-ip", communityv1.OperationCommunityCreatePost))
+}
+
+// Creating an address writes an outbox row and advances cache generations, so
+// it shares the interactions quota instead of being unthrottled.
+func TestWriteRateLimitCoversShippingAddressCreation(t *testing.T) {
+	m := miniredis.RunT(t)
+	r := redis.NewClient(&redis.Options{Addr: m.Addr()})
+	defer r.Close()
+	l, e := NewWriteLimiter(r, &conf.Community{InteractionsPerMinute: 2}, nil)
+	require.NoError(t, e)
+	ctx := context.Background()
+	require.Equal(t, "interactions", biz.RateLimitCategory(userv1.OperationUserCreateShippingAddress))
+	for range 2 {
+		require.NoError(t, l.Allow(ctx, 1, "ip", userv1.OperationUserCreateShippingAddress))
+	}
+	require.True(t, mediav1.IsRateLimited(l.Allow(ctx, 1, "ip", userv1.OperationUserCreateShippingAddress)))
+	require.True(t, mediav1.IsRateLimited(l.Allow(ctx, 1, "ip", userv1.OperationUserRecordProductView)), "both operations share one bucket")
 }
 
 func TestLimiterFailurePolicyDoesNotAffectReads(t *testing.T) {

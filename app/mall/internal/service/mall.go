@@ -28,9 +28,8 @@ func (s *MallService) CreateProduct(ctx context.Context, req *pb.CreateProductRe
 	if err != nil {
 		return nil, err
 	}
-	mediaAssets := protoToMediaInfo(req.MediaAssets)
-
-	p, err := s.productUc.CreateProduct(ctx, actor, req.MerchantId, req.CategoryId, req.Name, req.Price, req.Discount, req.Stock, 1, req.CoverImage, mediaAssets, req.Description)
+	cover := biz.MediaInfo{MediaID: req.CoverMediaId, OssURL: req.CoverImage}
+	p, err := s.productUc.CreateProduct(ctx, actor, req.MerchantId, req.CategoryId, req.Name, req.Price, req.Discount, req.Stock, 1, cover, protoToProductImages(req.MediaAssets), req.Description)
 	if err != nil {
 		return nil, err
 	}
@@ -38,12 +37,13 @@ func (s *MallService) CreateProduct(ctx context.Context, req *pb.CreateProductRe
 }
 
 func (s *MallService) GetProduct(ctx context.Context, req *pb.GetProductRequest) (*pb.Product, error) {
-	p, err := s.productUc.GetProduct(ctx, req.Id)
+	actor, err := authenticatedActor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if p == nil {
-		return nil, pb.ErrorProductNotFound("product %d not found", req.Id)
+	p, err := s.productUc.GetProduct(ctx, actor, req.Id)
+	if err != nil {
+		return nil, err
 	}
 	return toProtoProduct(p)
 }
@@ -58,7 +58,7 @@ func (s *MallService) ListProducts(ctx context.Context, req *pb.ListProductsRequ
 		page = 1
 	}
 
-	ps, total, err := s.productUc.ListProducts(ctx, req.MerchantId, req.CategoryId, pageSize, page)
+	ps, total, err := s.productUc.ListProducts(ctx, req.MerchantId, req.CategoryId, managesListedMerchant(ctx, req.MerchantId), pageSize, page)
 	if err != nil {
 		return nil, err
 	}
@@ -78,14 +78,25 @@ func (s *MallService) ListProducts(ctx context.Context, req *pb.ListProductsRequ
 	}, nil
 }
 
+// managesListedMerchant reports whether the caller runs a merchant's management
+// view and may see that merchant's off-shelf products: an administrator for
+// any merchant, a merchant only for their own catalog. Everyone else gets the
+// on-shelf listing, whichever filters they send.
+func managesListedMerchant(ctx context.Context, merchantID int64) bool {
+	claims, ok := biz.ClaimsFromContext(ctx)
+	if !ok || claims == nil || merchantID <= 0 {
+		return false
+	}
+	return (biz.Actor{ID: claims.UserID, Role: claims.Role}).CanManageMerchant(merchantID)
+}
+
 func (s *MallService) UpdateProduct(ctx context.Context, req *pb.UpdateProductRequest) (*pb.Product, error) {
 	actor, err := requireCapability(ctx, biz.CapManageCatalog)
 	if err != nil {
 		return nil, err
 	}
-	mediaAssets := protoToMediaInfo(req.MediaAssets)
-
-	p, err := s.productUc.UpdateProduct(ctx, actor, req.Id, req.CategoryId, req.Name, req.Price, req.Discount, req.CoverImage, mediaAssets, req.Description)
+	cover := biz.MediaInfo{MediaID: req.CoverMediaId, OssURL: req.CoverImage}
+	p, err := s.productUc.UpdateProduct(ctx, actor, req.Id, req.CategoryId, req.Name, req.Price, req.Discount, cover, protoToProductImages(req.MediaAssets), req.Description)
 	if err != nil {
 		return nil, err
 	}
@@ -309,6 +320,9 @@ func toProtoProduct(p *biz.Product) (*pb.Product, error) {
 		CoverImage:          coverImageURL(p.CoverImage),
 		MediaAssets:         mediaInfoToProto(p.MediaAssets),
 	}
+	if len(p.CoverImage) > 0 {
+		proto.CoverMediaId = p.CoverImage[0].MediaID
+	}
 	if !p.CreatedAt.IsZero() {
 		proto.CreatedAt = timestamppb.New(p.CreatedAt)
 	}
@@ -354,7 +368,16 @@ func mediaInfoToProto(infos []biz.MediaInfo) []*pb.MediaInfo {
 			ObjectKey:   info.ObjectKey,
 			ContentType: info.ContentType,
 			Size:        info.Size,
+			MediaId:     info.MediaID,
 		}
+	}
+	return result
+}
+
+func protoToProductImages(infos []*pb.MediaInfo) []biz.MediaInfo {
+	result := protoToMediaInfo(infos)
+	for i, info := range infos {
+		result[i].MediaID = info.GetMediaId()
 	}
 	return result
 }

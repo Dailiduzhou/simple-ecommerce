@@ -23,6 +23,18 @@ func (q *Queries) ClearDefaultShippingAddress(ctx context.Context, userID int64)
 	return err
 }
 
+const countShippingAddressesByUser = `-- name: CountShippingAddressesByUser :one
+SELECT COUNT(*) FROM shipping_addresses WHERE user_id = $1
+`
+
+// Read under LockUserForAddress so the per-user cap cannot be raced.
+func (q *Queries) CountShippingAddressesByUser(ctx context.Context, userID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, countShippingAddressesByUser, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createShippingAddress = `-- name: CreateShippingAddress :one
 INSERT INTO shipping_addresses (
   user_id,

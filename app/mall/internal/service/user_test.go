@@ -178,6 +178,45 @@ func TestUserService_RejectsCrossUserAccess(t *testing.T) {
 	require.True(t, kratoserrors.IsForbidden(err))
 }
 
+// A negative path id is a client error. It used to resolve to the caller, so
+// an administrator sending DELETE /v1/users/-1 deleted their own account.
+func TestUserService_NegativeIdIsRejectedNotResolvedToTheCaller(t *testing.T) {
+	calls := 0
+	repo := &fakeUserRepo{
+		getUserByID: func(context.Context, int64) (*biz.User, error) { calls++; return nil, nil },
+		updateUser:  func(context.Context, int64, string, string) (*biz.User, error) { calls++; return nil, nil },
+		deleteUser:  func(context.Context, int64) error { calls++; return nil },
+	}
+	s := newTestUserService(repo)
+	for name, call := range map[string]func() error{
+		"get": func() error {
+			_, err := s.GetUser(authenticatedPaymentContext(1, "admin"), &pb.GetUserRequest{Id: -1})
+			return err
+		},
+		"update": func() error {
+			_, err := s.UpdateUser(authenticatedPaymentContext(1, "admin"), &pb.UpdateUserRequest{Id: -1, Nickname: "x"})
+			return err
+		},
+		"delete": func() error {
+			_, err := s.DeleteUser(authenticatedPaymentContext(1, "admin"), &pb.DeleteUserRequest{Id: -1})
+			return err
+		},
+	} {
+		err := call()
+		require.Equal(t, int32(400), kratoserrors.FromError(err).Code, name)
+	}
+	require.Zero(t, calls, "a negative id must never reach the repository")
+
+	// Zero stays the conventional "me" and resolves to the authenticated id.
+	repo.getUserByID = func(_ context.Context, id int64) (*biz.User, error) {
+		require.Equal(t, int64(3), id)
+		return &biz.User{ID: 3}, nil
+	}
+	got, err := s.GetUser(authenticatedPaymentContext(3, "user"), &pb.GetUserRequest{})
+	require.NoError(t, err)
+	require.Equal(t, int64(3), got.Id)
+}
+
 func TestUserService_ChangePasswordUsesTheAuthenticatedAccount(t *testing.T) {
 	oldHash, err := pwdhash.HashPassword("secret-pass")
 	require.NoError(t, err)

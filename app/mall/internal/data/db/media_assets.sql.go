@@ -39,12 +39,21 @@ SELECT EXISTS (
         WHERE i.media_id = m.id
           AND p.deleted_at IS NULL
       )
+      OR EXISTS (
+        SELECT 1
+        FROM product_images i
+        JOIN products p ON p.id = i.product_id
+        WHERE i.media_id = m.id
+          AND p.deleted_at IS NULL
+          AND (p.status = 1 OR $2::boolean
+               OR ($3::boolean AND p.merchant_id = $4))
+      )
       OR (
-        m.owner_id = $2
+        m.owner_id = $4
         AND m.expires_at > clock_timestamp()
         AND NOT EXISTS (
           SELECT 1
-          FROM post_images i
+          FROM bound_media i
           WHERE i.media_id = m.id
         )
       )
@@ -53,12 +62,19 @@ SELECT EXISTS (
 `
 
 type CanReadMediaParams struct {
-	ID       int64
-	ViewerID pgtype.Int8
+	ID               int64
+	ViewerIsAdmin    bool
+	ViewerIsMerchant bool
+	ViewerID         pgtype.Int8
 }
 
 func (q *Queries) CanReadMedia(ctx context.Context, arg CanReadMediaParams) (bool, error) {
-	row := q.db.QueryRow(ctx, canReadMedia, arg.ID, arg.ViewerID)
+	row := q.db.QueryRow(ctx, canReadMedia,
+		arg.ID,
+		arg.ViewerIsAdmin,
+		arg.ViewerIsMerchant,
+		arg.ViewerID,
+	)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -167,6 +183,7 @@ WHERE m.id = ANY($1::bigint[])
   AND m.status = 'ready'
   AND ((i.media_id IS NULL AND m.expires_at > clock_timestamp())
        OR i.post_id = $3)
+  AND NOT EXISTS (SELECT 1 FROM product_images pi WHERE pi.media_id = m.id)
 ORDER BY m.id
 `
 
@@ -215,6 +232,17 @@ func (q *Queries) GetPostImageCandidates(ctx context.Context, arg GetPostImageCa
 	return items, nil
 }
 
+const hasMediaBinding = `-- name: HasMediaBinding :one
+SELECT EXISTS (SELECT 1 FROM bound_media WHERE media_id = $1)::boolean
+`
+
+func (q *Queries) HasMediaBinding(ctx context.Context, mediaID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, hasMediaBinding, mediaID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const lockExpiredMedia = `-- name: LockExpiredMedia :many
 WITH fresh AS (
   SELECT m.id, m.owner_id, m.provider, m.bucket_name, m.object_key, m.staging_key, m.staging_cleaned, m.staging_cleanup_at, m.content_type, m.size_bytes, m.width, m.height, m.status, m.expires_at, m.upload_expires_at, m.created_at, m.updated_at
@@ -223,7 +251,7 @@ WITH fresh AS (
     AND m.expires_at <= clock_timestamp()
     AND NOT EXISTS (
       SELECT 1
-      FROM post_images i
+      FROM bound_media i
       WHERE i.media_id = m.id
     )
   ORDER BY m.expires_at, m.id
@@ -237,7 +265,7 @@ stale AS (
     AND m.updated_at <= clock_timestamp() - interval '10 minutes'
     AND NOT EXISTS (
       SELECT 1
-      FROM post_images i
+      FROM bound_media i
       WHERE i.media_id = m.id
     )
   ORDER BY m.updated_at, m.id
@@ -369,7 +397,7 @@ WITH fresh AS (
       m.expires_at > clock_timestamp()
       OR EXISTS (
         SELECT 1
-        FROM post_images i
+        FROM bound_media i
         WHERE i.media_id = m.id
       )
     )
@@ -388,7 +416,7 @@ stale AS (
       m.expires_at > clock_timestamp()
       OR EXISTS (
         SELECT 1
-        FROM post_images i
+        FROM bound_media i
         WHERE i.media_id = m.id
       )
     )
@@ -532,7 +560,7 @@ WHERE id = $1
   AND status IN ('pending', 'ready')
   AND NOT EXISTS (
     SELECT 1
-    FROM post_images
+    FROM bound_media
     WHERE media_id = $1
   )
 `

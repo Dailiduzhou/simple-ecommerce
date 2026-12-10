@@ -31,7 +31,7 @@ info:
         413 和 text/plain 的 request body too large，不会进入业务逻辑。
 
         ## 写入限流
-        下单、发帖/改帖、评论、上传、点赞、删除帖子和浏览记录等写操作，以及
+        下单、发帖/改帖、评论、上传、新增收货地址、点赞、删除帖子和浏览记录等写操作，以及
         登录/注册/刷新令牌/改密，按 Redis 固定窗口限流；超限返回 429 RATE_LIMITED。
         限流存储不可用时，认证与下单始终返回 503 RATE_LIMIT_UNAVAILABLE，
         其余写操作按 rate_limit_fail_open 配置决定是否放行。读取接口不经过限流。
@@ -3126,6 +3126,7 @@ paths:
             tags:
                 - Mall
             summary: Get product
+            description: Off-shelf products are visible only to their owning merchant and administrators; other callers receive PRODUCT_NOT_FOUND.
             operationId: Mall_GetProduct
             parameters:
                 - name: id
@@ -4472,6 +4473,12 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/errors.Status'
+                "503":
+                    description: 依赖不可用：对象存储、消息队列、限流存储或第三方支付不可用
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/errors.Status'
     /v1/users/{user_id}/addresses/{id}:
         put:
             tags:
@@ -5131,6 +5138,11 @@ components:
                 description:
                     type: string
                     maxLength: 10000
+                coverMediaId:
+                    type: string
+                    description: Completed upload owned by the product's merchant; takes precedence over cover_image.
+                    format: int64
+                    x-minimum: 0
             required:
                 - categoryId
                 - name
@@ -5214,6 +5226,15 @@ components:
                 size:
                     type: string
                     format: int64
+                mediaId:
+                    type: string
+                    description: |-
+                        For product images only: ID from a completed image upload owned by the
+                         product's merchant. The upload must be unexpired and unbound, or already bound to this product.
+                         When set, the submitted URL and metadata are ignored. Use GetImage
+                         (GET /v1/media/images/{id}) to fetch a short-lived read URL; do not save that URL as an external image.
+                    format: int64
+                    x-minimum: 0
         api.mall.v1.Product:
             type: object
             properties:
@@ -5257,6 +5278,12 @@ components:
                     description: |-
                         Account that owns and sells this product. Merchants may only modify
                          products carrying their own id; administrators may act on any merchant.
+                    format: int64
+                coverMediaId:
+                    type: string
+                    description: |-
+                        Managed cover image. When set, use GetImage to resolve the read URL instead
+                         of cover_image, which is reserved for external URLs.
                     format: int64
         api.mall.v1.StockAdjustment:
             type: object
@@ -5374,6 +5401,13 @@ components:
                 description:
                     type: string
                     maxLength: 10000
+                coverMediaId:
+                    type: string
+                    description: |-
+                        Completed upload owned by the product's merchant; takes precedence over cover_image.
+                         Clearing both cover fields removes the current cover.
+                    format: int64
+                    x-minimum: 0
             required:
                 - categoryId
                 - name

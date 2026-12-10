@@ -112,6 +112,9 @@ func (r *UserRepo) UpdateUser(ctx context.Context, id int64, nickname, realName 
 		Nickname: nickname,
 		RealName: realName,
 	})
+	if stderrors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -265,10 +268,19 @@ func (r *ShippingAddressRepo) CreateShippingAddress(ctx context.Context, userID 
 	var oldDefaultID int64
 	err := r.tx.InTx(ctx, func(ctx context.Context) error {
 		q := querierFromContext(ctx, nil)
+		// The user row serializes the per-user count check with concurrent
+		// creates, default switches and deletions.
+		if _, err := q.LockUserForAddress(ctx, userID); err != nil {
+			return err
+		}
+		count, err := q.CountShippingAddressesByUser(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if count >= biz.MaxShippingAddressesPerUser {
+			return biz.ErrShippingAddressLimit
+		}
 		if isDefault {
-			if _, err := q.LockUserForAddress(ctx, userID); err != nil {
-				return err
-			}
 			if old, err := q.GetDefaultShippingAddress(ctx, userID); err == nil {
 				oldDefaultID = old.ID
 			} else if !stderrors.Is(err, pgx.ErrNoRows) {
@@ -278,9 +290,9 @@ func (r *ShippingAddressRepo) CreateShippingAddress(ctx context.Context, userID 
 				return err
 			}
 		}
-		var err error
-		sd, err = q.CreateShippingAddress(ctx, db.CreateShippingAddressParams{UserID: userID, ReceiverName: receiverName, ReceiverPhoneHash: receiverPhoneHash, ReceiverPhoneEncrypt: receiverPhoneEncrypt, Province: province, City: city, District: district, DetailAddress: detailAddress, AddressTag: pgtype.Text{String: addressTag, Valid: isValid}, IsDefault: isDefault})
-		return err
+		var createErr error
+		sd, createErr = q.CreateShippingAddress(ctx, db.CreateShippingAddressParams{UserID: userID, ReceiverName: receiverName, ReceiverPhoneHash: receiverPhoneHash, ReceiverPhoneEncrypt: receiverPhoneEncrypt, Province: province, City: city, District: district, DetailAddress: detailAddress, AddressTag: pgtype.Text{String: addressTag, Valid: isValid}, IsDefault: isDefault})
+		return createErr
 	})
 	if err != nil {
 		return nil, err
@@ -354,6 +366,9 @@ func (r *ShippingAddressRepo) UpdateShippingAddress(ctx context.Context, id int6
 		DetailAddress:        detailAddress,
 		AddressTag:           pgtype.Text{String: addressTag, Valid: isValid},
 	})
+	if stderrors.Is(err, pgx.ErrNoRows) {
+		return nil, biz.ErrShippingAddressNotFound
+	}
 	if err != nil {
 		return nil, err
 	}

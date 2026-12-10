@@ -77,16 +77,16 @@ func TestProductInputValidationBeforeRepository(t *testing.T) {
 		{name: "valid", category: 1, price: "1", discount: "1", images: make([]MediaInfo, 10)},
 		{name: "valid", category: 1, price: "1", discount: "1", images: []MediaInfo{{BucketName: "b", ObjectKey: "key"}, {BucketName: "b", ObjectKey: "key"}}},
 	} {
-		_, err := uc.CreateProduct(context.Background(), actor, 0, tc.category, tc.name, tc.price, tc.discount, tc.stock, 1, tc.cover, tc.images, tc.description)
+		_, err := uc.CreateProduct(context.Background(), actor, 0, tc.category, tc.name, tc.price, tc.discount, tc.stock, 1, MediaInfo{OssURL: tc.cover}, tc.images, tc.description)
 		require.EqualValues(t, 400, errors.Code(err), "%+v", tc)
 		if tc.stock >= 0 {
-			_, err = uc.UpdateProduct(context.Background(), actor, 1, tc.category, tc.name, tc.price, tc.discount, tc.cover, tc.images, tc.description)
+			_, err = uc.UpdateProduct(context.Background(), actor, 1, tc.category, tc.name, tc.price, tc.discount, MediaInfo{OssURL: tc.cover}, tc.images, tc.description)
 			require.EqualValues(t, 400, errors.Code(err))
 		}
 	}
 	repo := &authzProducts{}
 	uc = NewProductUsecase(repo, log.DefaultLogger)
-	product, err := uc.CreateProduct(context.Background(), actor, 0, 1, "  商品  ", "1", "1", 0, 1, "https://cdn.test/cover.png", nil, "")
+	product, err := uc.CreateProduct(context.Background(), actor, 0, 1, "  商品  ", "1", "1", 0, 1, MediaInfo{OssURL: "https://cdn.test/cover.png"}, nil, "")
 	require.NoError(t, err)
 	require.Equal(t, "商品", product.Name)
 }

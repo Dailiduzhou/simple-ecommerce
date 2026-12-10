@@ -308,3 +308,43 @@ func (q *Queries) SetPaymentNotificationRiverJob(ctx context.Context, arg SetPay
 	_, err := q.db.Exec(ctx, setPaymentNotificationRiverJob, arg.ID, arg.RiverJobID)
 	return err
 }
+
+const upsertOpenReconciliationFailure = `-- name: UpsertOpenReconciliationFailure :execrows
+INSERT INTO payment_reconciliation_failures (
+  payment_id,
+  provider,
+  reason,
+  river_job_id,
+  attempt,
+  last_error
+)
+VALUES ($1, $2, $3, NULL, $4, $5)
+ON CONFLICT (payment_id, reason) WHERE river_job_id IS NULL AND resolved_at IS NULL DO UPDATE
+SET provider = EXCLUDED.provider,
+    attempt = EXCLUDED.attempt,
+    last_error = EXCLUDED.last_error
+`
+
+type UpsertOpenReconciliationFailureParams struct {
+	PaymentID int64
+	Provider  string
+	Reason    string
+	Attempt   int32
+	LastError string
+}
+
+// Without a River job the job-id index cannot deduplicate retries, so the
+// open (payment_id, reason) row is updated instead of inserting a sibling.
+func (q *Queries) UpsertOpenReconciliationFailure(ctx context.Context, arg UpsertOpenReconciliationFailureParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertOpenReconciliationFailure,
+		arg.PaymentID,
+		arg.Provider,
+		arg.Reason,
+		arg.Attempt,
+		arg.LastError,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

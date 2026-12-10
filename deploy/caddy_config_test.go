@@ -25,6 +25,7 @@ func TestCaddyCompose(t *testing.T) {
 	cmd.Env = append(os.Environ(),
 		"COMPOSE_PROFILES=", "MALL_IMAGE=registry.example.com/example/aiyoung@sha256:"+strings.Repeat("a", 64),
 		"POSTGRES_PASSWORD=test-only", "REDIS_PASSWORD=test-only", "GRAFANA_ADMIN_PASSWORD=test-only",
+		"MALL_DATABASE_PASSWORD=test-only",
 		"AUTH_ACCESS_TOKEN_SECRET="+strings.Repeat("a", 32),
 		"AUTH_REFRESH_TOKEN_SECRET="+strings.Repeat("b", 32), "AUTH_PHONE_SECRET="+strings.Repeat("c", 32),
 		"MINIO_IMAGE=registry.example.com/example/aiyoung@sha256:"+strings.Repeat("b", 64),

@@ -83,3 +83,20 @@ SET reason = EXCLUDED.reason,
     attempt = EXCLUDED.attempt,
     last_error = EXCLUDED.last_error
 RETURNING *;
+
+-- name: UpsertOpenReconciliationFailure :execrows
+-- Without a River job the job-id index cannot deduplicate retries, so the
+-- open (payment_id, reason) row is updated instead of inserting a sibling.
+INSERT INTO payment_reconciliation_failures (
+  payment_id,
+  provider,
+  reason,
+  river_job_id,
+  attempt,
+  last_error
+)
+VALUES ($1, $2, $3, NULL, $4, $5)
+ON CONFLICT (payment_id, reason) WHERE river_job_id IS NULL AND resolved_at IS NULL DO UPDATE
+SET provider = EXCLUDED.provider,
+    attempt = EXCLUDED.attempt,
+    last_error = EXCLUDED.last_error;

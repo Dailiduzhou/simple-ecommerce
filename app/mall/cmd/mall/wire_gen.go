@@ -25,7 +25,7 @@ import (
 
 // wireApp init kratos application.
 func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, snowflake *conf.Snowflake, payment *conf.Payment, community *conf.Community, storage *conf.Storage, logger log.Logger) (*kratos.App, func(), error) {
-	pool, cleanup, err := data.NewPgxPool(confData)
+	pool, cleanup, err := data.NewPgxPool(confData, community)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -52,7 +52,13 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, snow
 		cleanup()
 		return nil, nil, err
 	}
-	mediaRepo := data.NewMediaRepo(dataData, txManager, riverInsertClient, communityPolicy)
+	mediaIOPool, cleanup3, err := data.NewMediaIOPool(confData, community)
+	if err != nil {
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	mediaRepo := data.NewMediaRepo(dataData, txManager, riverInsertClient, communityPolicy, mediaIOPool)
 	communityUserRepo := data.NewCommunityUserRepo(dataData, txManager, mediaRepo, logger)
 	authRepo := data.NewAuthRepo(client, logger)
 	authUsecase := biz.NewAuthUsecase(communityUserRepo, authRepo, auth)
@@ -74,6 +80,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, snow
 	orderRepo := data.NewOrderRepoWithJobs(dataData, txManager, paymentMQRepo, auth, logger)
 	snowflakeGenerator, err := data.NewSnowflakeIDGenerator(snowflake)
 	if err != nil {
+		cleanup3()
 		cleanup2()
 		cleanup()
 		return nil, nil, err
@@ -84,6 +91,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, snow
 	orderService := service.NewOrderService(orderUsecase, orderFulfillmentUsecase)
 	v, err := data.NewPaymentAdapters(payment, logger)
 	if err != nil {
+		cleanup3()
 		cleanup2()
 		cleanup()
 		return nil, nil, err
@@ -100,12 +108,14 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, snow
 	postRepo := data.NewPostRepo(dataData, txManager, mediaRepo)
 	objectStorage, err := data.NewObjectStorage(storage)
 	if err != nil {
+		cleanup3()
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
 	mediaPolicy, err := data.NewMediaPolicy(storage)
 	if err != nil {
+		cleanup3()
 		cleanup2()
 		cleanup()
 		return nil, nil, err
@@ -118,6 +128,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, snow
 	mediaService := service.NewMediaService(mediaUsecase)
 	writeLimiter, err := data.NewWriteLimiter(client, community, auth)
 	if err != nil {
+		cleanup3()
 		cleanup2()
 		cleanup()
 		return nil, nil, err
@@ -140,6 +151,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, snow
 	paymentRiverErrorHandler := data.NewPaymentRiverErrorHandler(pool, dataData, logger)
 	riverClient, err := data.NewConfiguredRiverClient(pool, workers, v2, paymentRiverErrorHandler, community)
 	if err != nil {
+		cleanup3()
 		cleanup2()
 		cleanup()
 		return nil, nil, err
@@ -147,6 +159,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, snow
 	riverServer := job.NewRiverServer(riverClient)
 	app := newApp(logger, grpcServer, httpServer, riverServer)
 	return app, func() {
+		cleanup3()
 		cleanup2()
 		cleanup()
 	}, nil

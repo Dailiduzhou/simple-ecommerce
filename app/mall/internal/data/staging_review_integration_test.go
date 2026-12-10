@@ -15,7 +15,7 @@ func TestReviewIntegrationBoundStagingCleanup(t *testing.T) {
 	f := newCommunityFixture(t)
 	id := f.asset(t, f.actor.ID, "ready")
 	f.post(t, f.actor, id)
-	m, e := f.media.Read(f.ctx, f.actor.ID, id)
+	m, e := f.media.Read(f.ctx, f.actor, id)
 	require.NoError(t, e)
 	objects := map[string]bool{m.Object.Key: true, m.StagingKey: true}
 	attempts := 0
@@ -45,7 +45,7 @@ func TestReviewIntegrationBoundStagingCleanup(t *testing.T) {
 	require.True(t, objects[m.Object.Key])
 	require.NoError(t, f.media.RemoveStaging(f.ctx, id, remove))
 	require.Equal(t, 2, attempts)
-	retained, e := f.media.Read(f.ctx, f.actor.ID, id)
+	retained, e := f.media.Read(f.ctx, f.actor, id)
 	require.NoError(t, e)
 	require.Equal(t, "ready", retained.Status)
 }

@@ -38,21 +38,26 @@ func loadSnapshotPage[T any](ctx context.Context, d *Data, tx biz.TxManager, log
 	return result.Items, result.Total, nil
 }
 
-func (r *ProductRepo) ListProductPage(ctx context.Context, merchantID, categoryID int64, limit, offset int32) ([]biz.Product, int64, error) {
+// includeOffShelf is a merchant's management view. Without a merchant scope it
+// is dropped, so the public listing never exposes off-shelf products.
+func (r *ProductRepo) ListProductPage(ctx context.Context, merchantID, categoryID int64, includeOffShelf bool, limit, offset int32) ([]biz.Product, int64, error) {
+	if merchantID <= 0 {
+		includeOffShelf = false
+	}
 	genKey := "product:list:gen"
 	items := func(ctx context.Context) ([]biz.Product, error) {
-		return r.ListProducts(ctx, merchantID, limit, offset)
+		return r.ListProducts(ctx, merchantID, includeOffShelf, limit, offset)
 	}
 	if categoryID > 0 {
 		genKey = redisKey("product", "category", categoryID, "gen")
 		items = func(ctx context.Context) ([]biz.Product, error) {
-			return r.ListProductsByCategory(ctx, merchantID, categoryID, limit, offset)
+			return r.ListProductsByCategory(ctx, merchantID, categoryID, includeOffShelf, limit, offset)
 		}
 	}
 	version := readCacheGeneration(ctx, r.data.rdb, r.log, genKey)
-	key := generationCacheKey(version, redisKey("product", "page", merchantID, categoryID, version.generation, limit, offset))
+	key := generationCacheKey(version, redisKey("product", "page", merchantID, categoryID, includeOffShelf, version.generation, limit, offset))
 	return loadSnapshotPage(ctx, r.data, r.tx, r.log, key, items, func(ctx context.Context) (int64, error) {
-		return r.CountProducts(ctx, merchantID, categoryID)
+		return r.CountProducts(ctx, merchantID, categoryID, includeOffShelf)
 	})
 }
 

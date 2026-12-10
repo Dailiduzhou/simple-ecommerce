@@ -20,6 +20,7 @@ type Querier interface {
 	AdjustProductStock(ctx context.Context, arg AdjustProductStockParams) (Product, error)
 	BeginPaymentNotificationProcessing(ctx context.Context, id int64) (PaymentNotification, error)
 	BindPostImage(ctx context.Context, arg BindPostImageParams) error
+	BindProductImage(ctx context.Context, arg BindProductImageParams) error
 	CanReadMedia(ctx context.Context, arg CanReadMediaParams) (bool, error)
 	ClaimPaymentPrepay(ctx context.Context, arg ClaimPaymentPrepayParams) (Payment, error)
 	CleanupBrowsingHistory(ctx context.Context, arg CleanupBrowsingHistoryParams) (int64, error)
@@ -34,8 +35,10 @@ type Querier interface {
 	CountOngoingOrdersByUser(ctx context.Context, userID int64) (int64, error)
 	CountOrdersByMerchant(ctx context.Context, arg CountOrdersByMerchantParams) (int64, error)
 	CountOrdersByUser(ctx context.Context, userID int64) (int64, error)
-	CountProducts(ctx context.Context, merchantID pgtype.Int8) (int64, error)
+	CountProducts(ctx context.Context, arg CountProductsParams) (int64, error)
 	CountProductsByCategory(ctx context.Context, arg CountProductsByCategoryParams) (int64, error)
+	// Read under LockUserForAddress so the per-user cap cannot be raced.
+	CountShippingAddressesByUser(ctx context.Context, userID int64) (int64, error)
 	CountSubCategories(ctx context.Context, parentID pgtype.Int8) (int64, error)
 	CreateCategory(ctx context.Context, arg CreateCategoryParams) (Category, error)
 	CreateComment(ctx context.Context, arg CreateCommentParams) (CreateCommentRow, error)
@@ -105,6 +108,9 @@ type Querier interface {
 	GetPostStats(ctx context.Context, arg GetPostStatsParams) ([]GetPostStatsRow, error)
 	GetProduct(ctx context.Context, id int64) (Product, error)
 	GetProductForOrder(ctx context.Context, id int64) (Product, error)
+	// Recheck binding predicates after locking the requested media rows, so a
+	// competing bind (including to a post) or cleanup cannot pass stale checks.
+	GetProductImageCandidates(ctx context.Context, arg GetProductImageCandidatesParams) ([]MediaAsset, error)
 	// Discover the owner before taking product row locks. Checkout rechecks this
 	// against the locked product rows before it creates an order.
 	GetProductMerchant(ctx context.Context, id int64) (int64, error)
@@ -124,7 +130,9 @@ type Querier interface {
 	GetUserByID(ctx context.Context, id int64) (User, error)
 	GetUserByPhoneHash(ctx context.Context, phoneHash string) (User, error)
 	GetVisiblePost(ctx context.Context, id int64) (GetVisiblePostRow, error)
+	HasMediaBinding(ctx context.Context, mediaID int64) (bool, error)
 	HasOngoingOrders(ctx context.Context, userID int64) (bool, error)
+	HasProductMediaBinding(ctx context.Context, mediaID int64) (bool, error)
 	HasUnresolvedProviderRefund(ctx context.Context, paymentID int64) (bool, error)
 	HideUserPosts(ctx context.Context, authorID pgtype.Int8) error
 	IncrementProductStock(ctx context.Context, arg IncrementProductStockParams) error
@@ -148,7 +156,8 @@ type Querier interface {
 	ListPaymentsByOrderForUpdate(ctx context.Context, orderID int64) ([]Payment, error)
 	ListPosts(ctx context.Context, arg ListPostsParams) ([]ListPostsRow, error)
 	ListProducts(ctx context.Context, arg ListProductsParams) ([]Product, error)
-	// 商品状态：0=下架，1=上架；分类商品列表仅展示上架商品。
+	// 商品状态：0=下架，1=上架。商品列表只展示上架商品；商户查看自己下架商品的
+	// 管理视图（include_off_shelf）由服务层按角色开启。
 	ListProductsByCategory(ctx context.Context, arg ListProductsByCategoryParams) ([]Product, error)
 	ListReconciliationActions(ctx context.Context, arg ListReconciliationActionsParams) ([]PaymentReconciliationAction, error)
 	ListReconciliationCases(ctx context.Context, arg ListReconciliationCasesParams) ([]Payment, error)
@@ -242,6 +251,7 @@ type Querier interface {
 	TouchDeletingMedia(ctx context.Context, id int64) error
 	TouchMediaStagingCleanup(ctx context.Context, id int64) error
 	UnbindPostImages(ctx context.Context, postID int64) error
+	UnbindProductImages(ctx context.Context, productID int64) error
 	UnbindUserImages(ctx context.Context, ownerID pgtype.Int8) error
 	UnlikePost(ctx context.Context, arg UnlikePostParams) error
 	UpdateCategory(ctx context.Context, arg UpdateCategoryParams) (Category, error)
@@ -255,6 +265,9 @@ type Querier interface {
 	UpdateUser(ctx context.Context, arg UpdateUserParams) (User, error)
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) (int64, error)
 	UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) error
+	// Without a River job the job-id index cannot deduplicate retries, so the
+	// open (payment_id, reason) row is updated instead of inserting a sibling.
+	UpsertOpenReconciliationFailure(ctx context.Context, arg UpsertOpenReconciliationFailureParams) (int64, error)
 }
 
 var _ Querier = (*Queries)(nil)
