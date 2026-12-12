@@ -150,6 +150,27 @@ jobs:
           docker compose --env-file deploy/test.env.example \
             -f docker-compose.yml -f docker-compose.test.yml -f docker-compose.caddy.yml \
             -f docker-compose.registry.yml config --quiet
+      # A server that predates a new ${VAR:?...} in a Compose file fails the
+      # deployment with an interpolation error only. The preflight in the deploy
+      # script must name the keys the server's .env is missing.
+      - name: Deploy preflight names missing environment keys
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          # Compose versions differ in whether they report every missing value or
+          # only the first one, so remove exactly one key per run. The other key
+          # stays satisfied by this job's environment, so only the removed one can
+          # be listed.
+          for key in MALL_DATABASE_USER MALL_DATABASE_PASSWORD; do
+            grep -v "^${key}=" deploy/test.env.example > "$tmp/.env"
+            env -u "$key" bash deploy/deploy-test.sh \
+              "$tmp" "$MALL_IMAGE" "$MINIO_IMAGE" "$DEPENDENCY_REGISTRY" \
+              > "$tmp/output" 2>&1 && status=0 || status=$?
+            cat "$tmp/output"
+            [[ "$status" -eq 1 ]]
+            grep -q '^Missing required values in ' "$tmp/output"
+            grep -qx "  ${key}" "$tmp/output"
+          done
       - name: Validate Caddy using the deployed image
         run: |
           docker compose --env-file deploy/test.env.example \
