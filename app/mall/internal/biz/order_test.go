@@ -65,7 +65,7 @@ type orderUsecaseRepo struct {
 func TestHashOrderRequest_NormalizesItemOrder(t *testing.T) {
 	first := []OrderItemInput{{ProductID: 9, Quantity: 1}, {ProductID: 3, Quantity: 2}}
 	second := []OrderItemInput{{ProductID: 3, Quantity: 2}, {ProductID: 9, Quantity: 1}}
-	uc := NewConfiguredOrderUsecase(&orderUsecaseRepo{}, paymentTestID{}, OrderPolicy{PaymentTimeout: time.Minute}, &conf.Auth{}, log.DefaultLogger)
+	uc := NewConfiguredOrderUsecase(&orderUsecaseRepo{}, paymentTestID{}, OrderPolicy{PaymentTimeout: time.Minute}, &conf.Auth{}, nil, MediaPolicy{}, log.DefaultLogger)
 	_, err := uc.CreateOrder(context.Background(), &CreateOrderReq{
 		UserID: 1, AddressID: 2, IdempotencyKey: "checkout-normalized", Items: first,
 	})
@@ -91,6 +91,9 @@ func (r *orderUsecaseRepo) GetOrderByOrderNo(context.Context, string) (Order, er
 }
 func (r *orderUsecaseRepo) GetOrderByUser(context.Context, int64, int64) (Order, error) {
 	return r.order, nil
+}
+func (r *orderUsecaseRepo) OrderCoverObjects(context.Context, []int64) (map[int64]ObjectRef, error) {
+	panic("unexpected order covers")
 }
 func (r *orderUsecaseRepo) HasOngoingOrders(context.Context, int64) (bool, error) { return false, nil }
 func (r *orderUsecaseRepo) ListOrderPage(context.Context, ListOrdersReq) ([]Order, int64, error) {

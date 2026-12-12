@@ -370,6 +370,8 @@ type PaymentRepo interface {
 	MarkPayClosePending(context.Context, CheckPayArgs) error
 	MarkExpiredPayClosePending(context.Context, CheckPayArgs) error
 	PreparePaymentRefund(context.Context, int64, string) (*PaymentDO, *PaymentRefund, error)
+	// PreparePendingRefund returns nil for a stale scan and never reopens a rejected refund.
+	PreparePendingRefund(context.Context, int64, int64) (*PaymentDO, *PaymentRefund, error)
 	// RecordPaymentRefundError updates only pending refunds; a state race must return an error.
 	RecordPaymentRefundError(context.Context, int64, string, bool) error
 	ApplyPaymentRefund(context.Context, int64, int64) error

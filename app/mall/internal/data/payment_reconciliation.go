@@ -100,7 +100,23 @@ func (r *PaymentReconciliationRepo) ApplyReconciliation(ctx context.Context, act
 				return err
 			}
 			var job *biz.MQJob
-			if payment.Status == biz.PaymentStatusClosePending {
+			// A failed local signature can leave an order in creating with no
+			// provider trade. Fence the signer before the close worker proves
+			// absence. Expiry itself is blocked until this review is resolved.
+			if payment.Status == biz.PaymentStatusCreating && order.Status == biz.OrderStatusPendingPayment &&
+				(payment.PayChannel == "alipay:app" || payment.PayChannel == "alipay:wap") && !payment.ActionType.Valid && len(payment.ActionPayload) == 0 && !payment.ThirdPartyTxID.Valid {
+				expired, err := q.OrderIsExpired(ctx, order.ID)
+				if err != nil {
+					return err
+				}
+				if expired {
+					changed, err = q.MarkPaymentClosePending(ctx, payment.ID)
+					if err != nil {
+						return err
+					}
+				}
+			}
+			if changed.Status == biz.PaymentStatusClosePending {
 				// Resume the interrupted close, including the signed-parameter
 				// expiry/account checks for an absent Alipay APP/WAP trade.
 				// A plain query job treats that absence as a technical error forever.

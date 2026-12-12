@@ -32,7 +32,7 @@ func TestOrderUsecase_ListOrdersOwnsShippingPage(t *testing.T) {
 		t.Run(fmt.Sprintf("ongoing=%t", ongoing), func(t *testing.T) {
 			shipping := &OrderShippingSnapshot{ReceiverName: "Receiver", ReceiverPhoneEncrypt: cipher}
 			repo := &sharedOrderPageRepo{orders: []Order{{ID: 1, UserID: 7, Shipping: shipping}}}
-			uc := NewConfiguredOrderUsecase(repo, nil, OrderPolicy{}, &conf.Auth{PhoneSecret: secret}, log.DefaultLogger)
+			uc := NewConfiguredOrderUsecase(repo, nil, OrderPolicy{}, &conf.Auth{PhoneSecret: secret}, nil, MediaPolicy{}, log.DefaultLogger)
 			req := &ListOrdersReq{UserID: 7, Ongoing: ongoing, Limit: 20}
 
 			const callers = 32

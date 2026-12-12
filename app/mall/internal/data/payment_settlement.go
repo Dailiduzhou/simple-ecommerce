@@ -20,6 +20,7 @@ func (r *PaymentRepo) ApplyPayQuery(ctx context.Context, args biz.CheckPayArgs, 
 	var fromStatus, provider, event string
 	var orderID int64
 	orderCancelled := false
+	var needsReview bool
 	stockRestored := false
 	err := r.tx.InTx(ctx, func(ctx context.Context) error {
 		q := querierFromContext(ctx, nil)
@@ -48,6 +49,7 @@ func (r *PaymentRepo) ApplyPayQuery(ctx context.Context, args biz.CheckPayArgs, 
 		if !found {
 			return biz.ErrPaymentNotFound
 		}
+		needsReview = biz.ReconciliationNeedsReview(payment.ReconciliationStatus)
 		// Provider absence is not an authoritative terminal result. Re-check
 		// the proof under the order/payment locks before synthesizing closure.
 		if args.ConfirmUnissued || !args.ConfirmSignedAbsentAt.IsZero() {
@@ -272,28 +274,34 @@ func (r *PaymentRepo) ApplyPayQuery(ctx context.Context, args biz.CheckPayArgs, 
 			// both cannot be the same money movement. The unique violation
 			// aborted the transaction, so settle state in a fresh one instead
 			// of letting the job retry the doomed UPDATE forever.
-			return r.MarkReconciliationRequired(ctx, biz.ReconciliationFailure{
+			err = r.MarkReconciliationRequired(ctx, biz.ReconciliationFailure{
 				PaymentID: args.PaymentID, NotificationID: args.NotificationID, Provider: provider,
 				Attempt: max(1, args.PollCount), Reason: "duplicate_third_party_tx",
 				LastError: "third party transaction id is already recorded on another payment",
 			})
+			if err == nil && args.Synchronous {
+				return biz.ErrPaymentReconciliationRequired
+			}
 		}
 		return err
 	}
 	batchCacheInvalidations(ctx, func(ctx context.Context) {
-		if err == nil && changed.ID > 0 {
+		if changed.ID > 0 {
 			observability.PaymentTransition(ctx, fromStatus, changed.Status, event, provider)
 			r.invalidatePayment(ctx, changed)
 			r.invalidateOrder(ctx, changed.OrderID)
 		}
-		if err == nil && (orderCancelled || stockRestored) {
+		if orderCancelled || stockRestored {
 			if changed.ID == 0 {
 				r.invalidateOrder(ctx, orderID)
 			}
 			invalidateProductCachesForOrder(ctx, r.data, r.log, orderID)
 		}
 	})
-	return err
+	if args.Synchronous && (needsReview || biz.ReconciliationNeedsReview(changed.ReconciliationStatus)) {
+		return biz.ErrPaymentReconciliationRequired
+	}
+	return nil
 }
 
 // finalizeOrderAfterPaymentInactive settles the order after `current` left the

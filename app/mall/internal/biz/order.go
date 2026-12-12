@@ -87,12 +87,13 @@ type Order struct {
 }
 
 type OrderItem struct {
-	ProductID   int64
-	CategoryID  int64
-	ProductName string
-	CoverImage  string
-	Quantity    int32
-	UnitPrice   int64 // minor units
+	ProductID    int64
+	CategoryID   int64
+	ProductName  string
+	CoverImage   string
+	CoverMediaID int64
+	Quantity     int32
+	UnitPrice    int64 // minor units
 }
 
 type OrderItemInput struct {
@@ -134,6 +135,7 @@ type OrderMQRepo interface {
 }
 
 type OrderRepo interface {
+	OrderCoverObjects(context.Context, []int64) (map[int64]ObjectRef, error)
 	CreateOrder(ctx context.Context, args CreateOrderArgs) (Order, error)
 	GetOrder(ctx context.Context, id int64) (Order, error)
 	GetOrderByOrderNo(ctx context.Context, orderNo string) (Order, error)
@@ -155,6 +157,8 @@ type orderUsecase struct {
 	idGen       IDGenerator
 	policy      OrderPolicy
 	phoneSecret string
+	storage     ObjectStorage
+	readTTL     time.Duration
 	log         *log.Helper
 }
 
@@ -163,14 +167,14 @@ type OrderPolicy struct {
 }
 
 func NewOrderUsecase(repo OrderRepo, idGen IDGenerator, logger log.Logger) OrderUsecase {
-	return NewConfiguredOrderUsecase(repo, idGen, OrderPolicy{}, &conf.Auth{}, logger)
+	return NewConfiguredOrderUsecase(repo, idGen, OrderPolicy{}, &conf.Auth{}, nil, MediaPolicy{}, logger)
 }
 
-func NewConfiguredOrderUsecase(repo OrderRepo, idGen IDGenerator, policy OrderPolicy, auth *conf.Auth, logger log.Logger) OrderUsecase {
+func NewConfiguredOrderUsecase(repo OrderRepo, idGen IDGenerator, policy OrderPolicy, auth *conf.Auth, storage ObjectStorage, media MediaPolicy, logger log.Logger) OrderUsecase {
 	if policy.PaymentTimeout <= 0 {
 		policy.PaymentTimeout = 30 * time.Minute
 	}
-	return &orderUsecase{repo: repo, idGen: idGen, policy: policy, phoneSecret: auth.GetPhoneSecret(), log: log.NewHelper(logger)}
+	return &orderUsecase{repo: repo, idGen: idGen, policy: policy, phoneSecret: auth.GetPhoneSecret(), storage: storage, readTTL: media.ReadTTL, log: log.NewHelper(logger)}
 }
 
 type CreateOrderReq struct {
@@ -245,10 +249,7 @@ func (uc *orderUsecase) CreateOrder(ctx context.Context, req *CreateOrderReq) (*
 	if createErr != nil {
 		return nil, createErr
 	}
-	if err := uc.decryptShipping(&order); err != nil {
-		return nil, err
-	}
-	return &order, nil
+	return uc.orderResponse(ctx, order)
 }
 
 func hashOrderRequest(userID, addressID int64, items []OrderItemInput) (string, error) {
@@ -289,10 +290,7 @@ func (uc *orderUsecase) GetOrder(ctx context.Context, id int64, actor Actor) (*O
 	if err != nil {
 		return nil, err
 	}
-	if err := uc.decryptShipping(&order); err != nil {
-		return nil, err
-	}
-	return &order, nil
+	return uc.orderResponse(ctx, order)
 }
 
 func (uc *orderUsecase) ListOrders(ctx context.Context, actor Actor, req *ListOrdersReq) ([]Order, int64, error) {
@@ -338,6 +336,7 @@ func (uc *orderUsecase) ListOrders(ctx context.Context, actor Actor, req *ListOr
 			return nil, 0, err
 		}
 	}
+	uc.signCovers(ctx, orders)
 	return orders, total, nil
 }
 
@@ -346,4 +345,55 @@ func (uc *orderUsecase) CancelOrder(ctx context.Context, id, userID int64) error
 		return ErrOrderNotFound
 	}
 	return uc.repo.CancelOrderByUser(ctx, id, userID)
+}
+
+func (uc *orderUsecase) orderResponse(ctx context.Context, order Order) (*Order, error) {
+	if err := uc.decryptShipping(&order); err != nil {
+		return nil, err
+	}
+	rows := []Order{order}
+	uc.signCovers(ctx, rows)
+	return &rows[0], nil
+}
+
+// Sign only authorized orders, after checkout commits and outside shared cache
+// loads. An unavailable image must not turn a committed purchase into an error.
+func (uc *orderUsecase) signCovers(ctx context.Context, orders []Order) {
+	if uc.storage == nil {
+		return
+	}
+	var ids []int64
+	for i := range orders {
+		for _, item := range orders[i].Items {
+			if item.CoverMediaID > 0 {
+				ids = append(ids, orders[i].ID)
+				orders[i].Items = slices.Clone(orders[i].Items)
+				break
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	refs, err := uc.repo.OrderCoverObjects(ctx, ids)
+	if err != nil {
+		uc.log.WithContext(ctx).Warnw("msg", "load order covers failed", "error", err)
+		return
+	}
+	urls := make(map[int64]string, len(refs))
+	for id, ref := range refs {
+		url, err := uc.storage.ReadURL(ctx, ref, uc.readTTL)
+		if err != nil {
+			uc.log.WithContext(ctx).Warnw("msg", "sign order cover failed", "media_id", id, "error", err)
+			continue
+		}
+		urls[id] = url
+	}
+	for _, order := range orders {
+		for i, item := range order.Items {
+			if item.CoverMediaID > 0 {
+				order.Items[i].CoverImage = urls[item.CoverMediaID]
+			}
+		}
+	}
 }

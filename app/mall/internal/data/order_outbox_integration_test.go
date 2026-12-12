@@ -13,17 +13,20 @@ import (
 )
 
 func orderProjectionLoaders(r *OrderRepo, buyer, merchant int64) map[string]func(context.Context) ([]biz.Order, error) {
+	page := func(filter biz.ListOrdersReq) func(context.Context) ([]biz.Order, error) {
+		filter.Limit = 20
+		return func(ctx context.Context) ([]biz.Order, error) {
+			rows, _, err := r.ListOrderPage(ctx, filter)
+			return rows, err
+		}
+	}
 	return map[string]func(context.Context) ([]biz.Order, error){
-		"buyer all":     func(ctx context.Context) ([]biz.Order, error) { return r.ListOrdersByUser(ctx, buyer, 20, 0) },
-		"buyer ongoing": func(ctx context.Context) ([]biz.Order, error) { return r.ListOngoingOrdersByUser(ctx, buyer, 20, 0) },
-		"merchant all": func(ctx context.Context) ([]biz.Order, error) {
-			return r.ListOrdersByMerchant(ctx, merchant, false, 20, 0)
-		},
-		"merchant ongoing": func(ctx context.Context) ([]biz.Order, error) {
-			return r.ListOrdersByMerchant(ctx, merchant, true, 20, 0)
-		},
-		"admin all":     func(ctx context.Context) ([]biz.Order, error) { return r.ListAllOrders(ctx, false, 20, 0) },
-		"admin ongoing": func(ctx context.Context) ([]biz.Order, error) { return r.ListAllOrders(ctx, true, 20, 0) },
+		"buyer all":        page(biz.ListOrdersReq{UserID: buyer}),
+		"buyer ongoing":    page(biz.ListOrdersReq{UserID: buyer, Ongoing: true}),
+		"merchant all":     page(biz.ListOrdersReq{MerchantID: merchant}),
+		"merchant ongoing": page(biz.ListOrdersReq{MerchantID: merchant, Ongoing: true}),
+		"admin all":        page(biz.ListOrdersReq{}),
+		"admin ongoing":    page(biz.ListOrdersReq{Ongoing: true}),
 	}
 }
 

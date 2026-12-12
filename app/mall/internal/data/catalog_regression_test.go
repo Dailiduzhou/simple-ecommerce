@@ -51,7 +51,7 @@ func TestReviewProductLateFill(t *testing.T) {
 	q.EXPECT().LockUserRoleForShare(gomock.Any(), int64(9)).Return("merchant", nil)
 	q.EXPECT().UpdateProductStatus(gomock.Any(), gomock.Any()).Return(db.Product{ID: 1, MerchantID: 9}, nil)
 	require.NoError(t, r.UpdateProductStatus(ctx, 1, 1))
-	q.EXPECT().GetProduct(gomock.Any(), int64(1)).Return(db.Product{ID: 1, PriceMinor: 200}, nil)
+	q.EXPECT().GetProduct(gomock.Any(), int64(1)).Return(db.Product{ID: 1, PriceMinor: 200}, nil).Times(2)
 	fresh, e := r.GetProduct(ctx, 1)
 	require.NoError(t, e)
 	require.Equal(t, "2", fresh.Price.String())
@@ -64,9 +64,9 @@ func TestReviewProductLateFill(t *testing.T) {
 
 func TestReviewEventZeroIsFilter(t *testing.T) {
 	q := mockdb.NewMockQuerier(gomock.NewController(t))
-	r := NewEventRepo(&Data{q: q}, log.DefaultLogger)
-	q.EXPECT().ListEvents(gomock.Any(), db.ListEventsParams{Limit: 10}).Return([]db.Event{{ID: 1, Status: 1}}, nil)
-	q.EXPECT().ListEventsByStatus(gomock.Any(), db.ListEventsByStatusParams{Status: 0, Limit: 10}).Return([]db.Event{{ID: 2, Status: 0}}, nil)
+	r := NewEventRepo(&Data{q: q})
+	q.EXPECT().ListEvents(gomock.Any(), db.ListEventsParams{Limit: 10}).Return([]db.ScheduledEvent{{ID: 1, Status: 1}}, nil)
+	q.EXPECT().ListEventsByStatus(gomock.Any(), db.ListEventsByStatusParams{Status: 0, Limit: 10}).Return([]db.ScheduledEvent{{ID: 2, Status: 0}}, nil)
 	all, e := r.ListEvents(context.Background(), nil, 10, 0)
 	require.NoError(t, e)
 	require.Equal(t, int64(1), all[0].ID)
@@ -74,5 +74,4 @@ func TestReviewEventZeroIsFilter(t *testing.T) {
 	filtered, e := r.ListEvents(context.Background(), &zero, 10, 0)
 	require.NoError(t, e)
 	require.Equal(t, int64(2), filtered[0].ID)
-	require.NotEqual(t, eventListPresenceCacheKey(0, nil, 10, 0), eventListPresenceCacheKey(0, &zero, 10, 0))
 }

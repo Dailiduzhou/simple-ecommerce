@@ -215,6 +215,7 @@ CREATE TABLE order_items (
   quantity INTEGER NOT NULL DEFAULT 1,
   unit_price_minor BIGINT NOT NULL,
   product_name_snapshot VARCHAR(255) NOT NULL,
+  cover_media_id BIGINT,
   cover_image_snapshot JSONB NOT NULL DEFAULT '[]',
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_order_item_order
@@ -414,7 +415,17 @@ CREATE TABLE events (
   , CONSTRAINT events_status_check CHECK (status IN (0, 1, 2))
 );
 
-CREATE INDEX idx_events_status ON events(status) WHERE deleted_at IS NULL;
+-- A manual start/end may advance a campaign, but cannot hold back the clock.
+CREATE FUNCTION event_phase(manual SMALLINT, starts TIMESTAMPTZ, ends TIMESTAMPTZ)
+RETURNS SMALLINT LANGUAGE SQL STABLE AS $$
+  SELECT GREATEST(manual, CASE WHEN statement_timestamp() >= ends THEN 2
+                               WHEN statement_timestamp() >= starts THEN 1
+                               ELSE 0 END)::smallint
+$$;
+CREATE VIEW scheduled_events AS
+SELECT id, name, event_phase(status, start_at, end_at)::smallint AS status,
+  start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at
+FROM events WHERE deleted_at IS NULL;
 CREATE INDEX idx_events_time_range ON events(start_at, end_at) WHERE deleted_at IS NULL;
 
 CREATE TABLE product_browsing_history (
@@ -487,11 +498,17 @@ CREATE TABLE product_images (
   PRIMARY KEY (product_id, slot)
 );
 
--- Cleanup/visibility treat both kinds of references as live bindings.
+-- Orders keep the original private cover alive after catalog replacement.
+ALTER TABLE order_items ADD CONSTRAINT fk_order_cover
+  FOREIGN KEY (cover_media_id) REFERENCES media_assets(id);
+CREATE INDEX idx_order_cover ON order_items(cover_media_id) WHERE cover_media_id IS NOT NULL;
+
 CREATE VIEW bound_media AS
   SELECT media_id FROM post_images
   UNION ALL
-  SELECT media_id FROM product_images;
+  SELECT media_id FROM product_images
+  UNION ALL
+  SELECT cover_media_id FROM order_items WHERE cover_media_id IS NOT NULL;
 
 CREATE TABLE post_likes (
   post_id BIGINT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
@@ -563,7 +580,7 @@ BEGIN
   IF TG_OP = 'DELETE' THEN current_row := OLD; ELSE current_row := NEW; END IF;
   CASE TG_TABLE_NAME
     WHEN 'products' THEN
-      targets := ARRAY['product:' || current_row.id || ':gen', 'product:list:gen',
+      targets := ARRAY['product:list:gen',
                        'product:category:' || current_row.category_id || ':gen'];
       IF TG_OP = 'UPDATE' AND OLD.category_id <> NEW.category_id THEN
         targets := array_append(targets, 'product:category:' || OLD.category_id || ':gen');

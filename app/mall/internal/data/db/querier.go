@@ -42,7 +42,7 @@ type Querier interface {
 	CountSubCategories(ctx context.Context, parentID pgtype.Int8) (int64, error)
 	CreateCategory(ctx context.Context, arg CreateCategoryParams) (Category, error)
 	CreateComment(ctx context.Context, arg CreateCommentParams) (CreateCommentRow, error)
-	CreateEvent(ctx context.Context, arg CreateEventParams) (Event, error)
+	CreateEvent(ctx context.Context, arg CreateEventParams) (CreateEventRow, error)
 	CreateMediaAsset(ctx context.Context, arg CreateMediaAssetParams) (MediaAsset, error)
 	CreateOrder(ctx context.Context, arg CreateOrderParams) (Order, error)
 	CreateOrderFulfillmentAction(ctx context.Context, arg CreateOrderFulfillmentActionParams) (OrderFulfillmentAction, error)
@@ -77,7 +77,7 @@ type Querier interface {
 	// Unlike CURRENT_TIMESTAMP, this also advances while a transaction waits for locks.
 	GetDatabaseTime(ctx context.Context) (pgtype.Timestamptz, error)
 	GetDefaultShippingAddress(ctx context.Context, userID int64) (ShippingAddress, error)
-	GetEvent(ctx context.Context, id int64) (Event, error)
+	GetEvent(ctx context.Context, id int64) (ScheduledEvent, error)
 	GetLatestPaymentByOrder(ctx context.Context, orderID int64) (Payment, error)
 	GetMediaAsset(ctx context.Context, id int64) (MediaAsset, error)
 	GetMediaBinding(ctx context.Context, mediaID int64) (int64, error)
@@ -140,14 +140,16 @@ type Querier interface {
 	ListAllOrders(ctx context.Context, arg ListAllOrdersParams) ([]Order, error)
 	ListBrowsingHistory(ctx context.Context, arg ListBrowsingHistoryParams) ([]ListBrowsingHistoryRow, error)
 	ListCommentReplies(ctx context.Context, arg ListCommentRepliesParams) ([]ListCommentRepliesRow, error)
-	ListEvents(ctx context.Context, arg ListEventsParams) ([]Event, error)
-	ListEventsByStatus(ctx context.Context, arg ListEventsByStatusParams) ([]Event, error)
+	ListEvents(ctx context.Context, arg ListEventsParams) ([]ScheduledEvent, error)
+	ListEventsByStatus(ctx context.Context, arg ListEventsByStatusParams) ([]ScheduledEvent, error)
 	ListOngoingOrdersByUser(ctx context.Context, arg ListOngoingOrdersByUserParams) ([]Order, error)
+	// Only order-bound private objects, never arbitrary product JSON locators.
+	ListOrderCoverObjects(ctx context.Context, dollar_1 []int64) ([]ListOrderCoverObjectsRow, error)
 	// The unique order/action constraint and action CHECK bound each order to two records.
 	ListOrderFulfillmentActions(ctx context.Context, orderID int64) ([]OrderFulfillmentAction, error)
 	ListOrderItems(ctx context.Context, orderID int64) ([]OrderItem, error)
 	ListOrderItemsByOrderIDs(ctx context.Context, dollar_1 []int64) ([]OrderItem, error)
-	ListOrderProductCacheTargets(ctx context.Context, orderID int64) ([]ListOrderProductCacheTargetsRow, error)
+	ListOrderProductCacheTargets(ctx context.Context, orderID int64) ([]int64, error)
 	ListOrdersByMerchant(ctx context.Context, arg ListOrdersByMerchantParams) ([]Order, error)
 	ListOrdersByUser(ctx context.Context, arg ListOrdersByUserParams) ([]Order, error)
 	// Backstop for expire_order jobs that were discarded after exhausting retries;
@@ -169,7 +171,7 @@ type Querier interface {
 	ListStalePendingRefunds(ctx context.Context, arg ListStalePendingRefundsParams) ([]OrderRefund, error)
 	ListSubCategories(ctx context.Context, arg ListSubCategoriesParams) ([]Category, error)
 	ListTopCategories(ctx context.Context, arg ListTopCategoriesParams) ([]Category, error)
-	ListUpcomingEvents(ctx context.Context, arg ListUpcomingEventsParams) ([]Event, error)
+	ListUpcomingEvents(ctx context.Context, arg ListUpcomingEventsParams) ([]ScheduledEvent, error)
 	LockCacheInvalidations(ctx context.Context, limit int32) ([]CacheInvalidation, error)
 	LockCommunityUser(ctx context.Context, id int64) (User, error)
 	// Each class gets its own bounded budget: arbitrarily many failed deletions
@@ -255,7 +257,7 @@ type Querier interface {
 	UnbindUserImages(ctx context.Context, ownerID pgtype.Int8) error
 	UnlikePost(ctx context.Context, arg UnlikePostParams) error
 	UpdateCategory(ctx context.Context, arg UpdateCategoryParams) (Category, error)
-	UpdateEvent(ctx context.Context, arg UpdateEventParams) (Event, error)
+	UpdateEvent(ctx context.Context, arg UpdateEventParams) (UpdateEventRow, error)
 	UpdateEventStatus(ctx context.Context, arg UpdateEventStatusParams) (Event, error)
 	UpdatePaymentRefunded(ctx context.Context, id int64) (int64, error)
 	UpdatePost(ctx context.Context, arg UpdatePostParams) (Post, error)

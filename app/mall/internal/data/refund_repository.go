@@ -54,6 +54,17 @@ func settlePaymentRefund(ctx context.Context, q db.Querier, order db.Order, paym
 }
 
 func (r *PaymentRepo) PreparePaymentRefund(ctx context.Context, paymentID int64, outRefundNo string) (*biz.PaymentDO, *biz.PaymentRefund, error) {
+	return r.prepareRefund(ctx, paymentID, outRefundNo, 0)
+}
+
+func (r *PaymentRepo) PreparePendingRefund(ctx context.Context, paymentID, refundID int64) (*biz.PaymentDO, *biz.PaymentRefund, error) {
+	if refundID <= 0 {
+		return nil, nil, biz.ErrPaymentStateConflict
+	}
+	return r.prepareRefund(ctx, paymentID, "", refundID)
+}
+
+func (r *PaymentRepo) prepareRefund(ctx context.Context, paymentID int64, outRefundNo string, pendingID int64) (*biz.PaymentDO, *biz.PaymentRefund, error) {
 	var payment db.Payment
 	var refund db.OrderRefund
 	err := r.tx.InTx(ctx, func(ctx context.Context) error {
@@ -94,6 +105,17 @@ func (r *PaymentRepo) PreparePaymentRefund(ctx context.Context, paymentID int64,
 			return biz.ErrPaymentStateConflict
 		}
 		refund, err = q.GetOrderRefundByPaymentID(ctx, pgtype.Int8{Int64: paymentID, Valid: true})
+		if pendingID != 0 {
+			if err != nil {
+				return err
+			}
+			if refund.ID != pendingID {
+				return biz.ErrPaymentStateConflict
+			}
+			if refund.Status != biz.PaymentRefundStatusPending {
+				return nil
+			}
+		}
 		if err == nil {
 			if refund.OrderID != payment.OrderID || refund.UserID != payment.UserID ||
 				refund.TotalAmountMinor != payment.AmountMinor || refund.RefundAmountMinor != payment.AmountMinor ||
@@ -141,6 +163,9 @@ func (r *PaymentRepo) PreparePaymentRefund(ctx context.Context, paymentID int64,
 	})
 	if err != nil {
 		return nil, nil, err
+	}
+	if pendingID != 0 && refund.Status != biz.PaymentRefundStatusPending {
+		return nil, nil, nil
 	}
 	return toBizPayment(payment), toBizPaymentRefund(refund), nil
 }

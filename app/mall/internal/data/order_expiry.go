@@ -62,9 +62,6 @@ func (r *OrderExpiryRepo) ExpireOrder(ctx context.Context, orderID int64) error 
 		if err != nil {
 			return err
 		}
-		if err := recoverUnsupportedPayments(ctx, q, r.data, r.log, payments); err != nil {
-			return err
-		}
 		for _, payment := range payments {
 			if biz.ReconciliationNeedsReview(payment.ReconciliationStatus) {
 				return biz.ErrPaymentReconciliationRequired

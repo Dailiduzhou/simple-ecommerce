@@ -189,35 +189,6 @@ func TestRefundRetryRestoresPendingBeforeReturningOriginalNumber(t *testing.T) {
 	require.Equal(t, biz.PaymentRefundStatusPending, got.Status)
 }
 
-func TestUnsupportedPaymentRecoveryRequiresNonDispatchEvidence(t *testing.T) {
-	base := db.Payment{ID: 1, Status: biz.PaymentStatusCreating, PayChannel: "alipay:invalid", ReconciliationStatus: biz.ReconciliationStatusNone}
-	require.True(t, unsupportedPaymentNeverDispatched(base))
-	for _, mutate := range []func(*db.Payment){
-		func(p *db.Payment) { p.PrepayAttempts = 1 },
-		func(p *db.Payment) { p.PrepayLeaseToken = pgtype.Text{String: "lease", Valid: true} },
-		func(p *db.Payment) { p.PrepayLeaseUntil = pgtype.Timestamptz{Time: time.Now(), Valid: true} },
-		func(p *db.Payment) { p.ActionType = pgtype.Text{String: "invoke", Valid: true} },
-		func(p *db.Payment) { p.ActionPayload = []byte(`{"payload":"signed"}`) },
-		func(p *db.Payment) { p.ThirdPartyTxID = pgtype.Text{String: "trade", Valid: true} },
-		func(p *db.Payment) { p.Status = biz.PaymentStatusPending },
-		func(p *db.Payment) { p.ReconciliationStatus = biz.ReconciliationStatusRequired },
-		func(p *db.Payment) { p.PayChannel = "alipay:wap" },
-		func(p *db.Payment) { p.PayChannel = "wechat:native" },
-	} {
-		p := base
-		mutate(&p)
-		require.False(t, unsupportedPaymentNeverDispatched(p), "%+v", p)
-	}
-	q := mockdb.NewMockQuerier(gomock.NewController(t))
-	failed := base
-	failed.Status = biz.PaymentStatusFailed
-	q.EXPECT().MarkPaymentFailed(gomock.Any(), gomock.Any()).Return(failed, nil)
-	d := newTestData(t, q, miniredis.RunT(t))
-	payments := []db.Payment{base}
-	require.NoError(t, recoverUnsupportedPayments(context.Background(), q, d, log.NewHelper(log.DefaultLogger), payments))
-	require.Equal(t, biz.PaymentStatusFailed, payments[0].Status)
-}
-
 type starvingReaperMQ struct {
 	biz.PaymentMQRepo
 	ids []int64

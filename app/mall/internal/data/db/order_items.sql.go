@@ -16,10 +16,12 @@ INSERT INTO order_items (
   quantity,
   unit_price_minor,
   product_name_snapshot,
-  cover_image_snapshot
+  cover_image_snapshot,
+  cover_media_id
 )
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, order_id, product_id, quantity, unit_price_minor, product_name_snapshot, cover_image_snapshot, created_at
+VALUES ($1, $2, $3, $4, $5, $6,
+        (SELECT media_id FROM product_images WHERE product_id = $2 AND slot = 0))
+RETURNING id, order_id, product_id, quantity, unit_price_minor, product_name_snapshot, cover_media_id, cover_image_snapshot, created_at
 `
 
 type CreateOrderItemParams struct {
@@ -48,6 +50,7 @@ func (q *Queries) CreateOrderItem(ctx context.Context, arg CreateOrderItemParams
 		&i.Quantity,
 		&i.UnitPriceMinor,
 		&i.ProductNameSnapshot,
+		&i.CoverMediaID,
 		&i.CoverImageSnapshot,
 		&i.CreatedAt,
 	)
@@ -74,8 +77,48 @@ func (q *Queries) GetRestorableProductStock(ctx context.Context, productID int64
 	return reserved, err
 }
 
+const listOrderCoverObjects = `-- name: ListOrderCoverObjects :many
+SELECT DISTINCT m.id, m.provider, m.bucket_name, m.object_key
+FROM order_items oi
+JOIN media_assets m ON m.id = oi.cover_media_id
+WHERE oi.order_id = ANY($1::bigint[]) AND m.status = 'ready'
+`
+
+type ListOrderCoverObjectsRow struct {
+	ID         int64
+	Provider   string
+	BucketName string
+	ObjectKey  string
+}
+
+// Only order-bound private objects, never arbitrary product JSON locators.
+func (q *Queries) ListOrderCoverObjects(ctx context.Context, dollar_1 []int64) ([]ListOrderCoverObjectsRow, error) {
+	rows, err := q.db.Query(ctx, listOrderCoverObjects, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOrderCoverObjectsRow
+	for rows.Next() {
+		var i ListOrderCoverObjectsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Provider,
+			&i.BucketName,
+			&i.ObjectKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOrderItems = `-- name: ListOrderItems :many
-SELECT id, order_id, product_id, quantity, unit_price_minor, product_name_snapshot, cover_image_snapshot, created_at
+SELECT id, order_id, product_id, quantity, unit_price_minor, product_name_snapshot, cover_media_id, cover_image_snapshot, created_at
 FROM order_items
 WHERE order_id = $1
 `
@@ -96,6 +139,7 @@ func (q *Queries) ListOrderItems(ctx context.Context, orderID int64) ([]OrderIte
 			&i.Quantity,
 			&i.UnitPriceMinor,
 			&i.ProductNameSnapshot,
+			&i.CoverMediaID,
 			&i.CoverImageSnapshot,
 			&i.CreatedAt,
 		); err != nil {
@@ -110,7 +154,7 @@ func (q *Queries) ListOrderItems(ctx context.Context, orderID int64) ([]OrderIte
 }
 
 const listOrderItemsByOrderIDs = `-- name: ListOrderItemsByOrderIDs :many
-SELECT id, order_id, product_id, quantity, unit_price_minor, product_name_snapshot, cover_image_snapshot, created_at FROM order_items WHERE order_id=ANY($1::bigint[])
+SELECT id, order_id, product_id, quantity, unit_price_minor, product_name_snapshot, cover_media_id, cover_image_snapshot, created_at FROM order_items WHERE order_id=ANY($1::bigint[])
 ORDER BY order_id, id
 `
 
@@ -130,6 +174,7 @@ func (q *Queries) ListOrderItemsByOrderIDs(ctx context.Context, dollar_1 []int64
 			&i.Quantity,
 			&i.UnitPriceMinor,
 			&i.ProductNameSnapshot,
+			&i.CoverMediaID,
 			&i.CoverImageSnapshot,
 			&i.CreatedAt,
 		); err != nil {
@@ -144,28 +189,23 @@ func (q *Queries) ListOrderItemsByOrderIDs(ctx context.Context, dollar_1 []int64
 }
 
 const listOrderProductCacheTargets = `-- name: ListOrderProductCacheTargets :many
-SELECT DISTINCT p.id, p.category_id FROM products p
+SELECT DISTINCT p.category_id FROM products p
 JOIN order_items oi ON oi.product_id = p.id WHERE oi.order_id = $1
 `
 
-type ListOrderProductCacheTargetsRow struct {
-	ID         int64
-	CategoryID int64
-}
-
-func (q *Queries) ListOrderProductCacheTargets(ctx context.Context, orderID int64) ([]ListOrderProductCacheTargetsRow, error) {
+func (q *Queries) ListOrderProductCacheTargets(ctx context.Context, orderID int64) ([]int64, error) {
 	rows, err := q.db.Query(ctx, listOrderProductCacheTargets, orderID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListOrderProductCacheTargetsRow
+	var items []int64
 	for rows.Next() {
-		var i ListOrderProductCacheTargetsRow
-		if err := rows.Scan(&i.ID, &i.CategoryID); err != nil {
+		var category_id int64
+		if err := rows.Scan(&category_id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, category_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

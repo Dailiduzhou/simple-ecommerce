@@ -9,41 +9,34 @@ INSERT INTO events (
   description
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING *;
+RETURNING id, name, event_phase(status, start_at, end_at)::smallint AS status,
+  start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at;
 
 -- name: GetEvent :one
-SELECT *
-FROM events
-WHERE id = $1
-  AND deleted_at IS NULL;
+SELECT * FROM scheduled_events
+WHERE id = $1;
 
 -- name: ListEvents :many
-SELECT *
-FROM events
-WHERE deleted_at IS NULL
+SELECT * FROM scheduled_events
 ORDER BY start_at, id
 LIMIT $1 OFFSET $2;
 
 -- name: ListEventsByStatus :many
-SELECT *
-FROM events
+SELECT * FROM scheduled_events
 WHERE status = $1
-  AND deleted_at IS NULL
 ORDER BY start_at, id
 LIMIT $2 OFFSET $3;
 
 -- name: ListUpcomingEvents :many
-SELECT *
-FROM events
+SELECT * FROM scheduled_events
 WHERE status = 0
-  AND start_at > CURRENT_TIMESTAMP
-  AND deleted_at IS NULL
 ORDER BY start_at, id
 LIMIT $1 OFFSET $2;
 
 -- name: UpdateEvent :one
 UPDATE events
 SET name = $2,
+    status = CASE WHEN (start_at, end_at) IS DISTINCT FROM ($3, $4) THEN 0 ELSE status END,
     start_at = $3,
     end_at = $4,
     cover_image = $5,
@@ -52,14 +45,14 @@ SET name = $2,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
   AND deleted_at IS NULL
-RETURNING *;
+RETURNING id, name, event_phase(status, start_at, end_at)::smallint AS status,
+  start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at;
 
 -- name: UpdateEventStatus :one
 UPDATE events
-SET status = $2,
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = $1
-  AND deleted_at IS NULL
+SET status = $2, updated_at = statement_timestamp()
+WHERE id = $1 AND deleted_at IS NULL
+  AND $2 >= event_phase(0::smallint, start_at, end_at)
 RETURNING *;
 
 -- name: SoftDeleteEvent :exec

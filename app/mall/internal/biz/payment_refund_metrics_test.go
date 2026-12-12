@@ -20,11 +20,11 @@ type refundOutcomeRepo struct {
 	prepareErr, recordErr, applyErr error
 }
 
-func (r *refundOutcomeRepo) PreparePaymentRefund(ctx context.Context, id int64, number string) (*PaymentDO, *PaymentRefund, error) {
+func (r *refundOutcomeRepo) PreparePendingRefund(ctx context.Context, id, refundID int64) (*PaymentDO, *PaymentRefund, error) {
 	if r.prepareErr != nil {
 		return nil, nil, r.prepareErr
 	}
-	return r.paymentTestRepo.PreparePaymentRefund(ctx, id, number)
+	return r.paymentTestRepo.PreparePendingRefund(ctx, id, refundID)
 }
 func (r *refundOutcomeRepo) RecordPaymentRefundError(_ context.Context, _ int64, _ string, definitive bool) error {
 	r.refundErrorCalls++

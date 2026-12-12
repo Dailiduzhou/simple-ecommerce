@@ -147,6 +147,12 @@ func (r *paymentTestRepo) PreparePaymentRefund(_ context.Context, paymentID int6
 	}
 	return r.payment, r.refund, nil
 }
+func (r *paymentTestRepo) PreparePendingRefund(ctx context.Context, id, refundID int64) (*PaymentDO, *PaymentRefund, error) {
+	if r.refund != nil && r.refund.Status != PaymentRefundStatusPending {
+		return nil, nil, nil
+	}
+	return r.payment, r.refund, nil
+}
 func (r *paymentTestRepo) RecordPaymentRefundError(_ context.Context, _ int64, lastError string, definitive bool) error {
 	r.refundError = lastError
 	r.refundDefinitive = &definitive
@@ -182,6 +188,9 @@ func (r *orderTestRepo) GetOrderByOrderNo(context.Context, string) (Order, error
 }
 func (r *orderTestRepo) GetOrderByUser(context.Context, int64, int64) (Order, error) {
 	return r.order, nil
+}
+func (r *orderTestRepo) OrderCoverObjects(context.Context, []int64) (map[int64]ObjectRef, error) {
+	panic("unexpected order covers")
 }
 func (r *orderTestRepo) HasOngoingOrders(context.Context, int64) (bool, error) { return false, nil }
 func (r *orderTestRepo) ListOrderPage(context.Context, ListOrdersReq) ([]Order, int64, error) {

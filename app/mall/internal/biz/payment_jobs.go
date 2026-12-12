@@ -29,6 +29,9 @@ type ReconcileRefundsArgs struct{}
 func (ReconcileRefundsArgs) Kind() string { return ReconcileRefundsJobKind }
 
 type CheckPayArgs struct {
+	// Synchronous callers must see a conflict after a review case commits.
+	// A queued job has already handled that outcome and should not retry it.
+	Synchronous bool `json:"-"`
 	// ConfirmUnissued is an in-process settlement guard for synthetic closure
 	// after provider absence, never an instruction persisted in a polling job.
 	ConfirmUnissued bool `json:"-"`

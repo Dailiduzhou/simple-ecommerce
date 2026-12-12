@@ -40,7 +40,7 @@ return {epoch, generation}
 // only invalidate more often: cached values still include the full entity ID.
 func cacheGenerationStorageKey(key string) string {
 	switch key {
-	case "product:list:gen", "category:list:gen", "event:list:gen", "order:all:gen":
+	case "product:list:gen", "category:list:gen", "order:all:gen":
 		return key
 	}
 	hash := fnv.New32a()

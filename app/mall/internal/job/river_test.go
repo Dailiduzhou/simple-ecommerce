@@ -135,6 +135,9 @@ func (r *workerRepo) MarkExpiredPayClosePending(_ context.Context, args biz.Chec
 	r.closePendingArgs = args
 	return r.closePendingErr
 }
+func (r *workerRepo) PreparePendingRefund(context.Context, int64, int64) (*biz.PaymentDO, *biz.PaymentRefund, error) {
+	panic("unexpected refund")
+}
 func (r *workerRepo) PreparePaymentRefund(context.Context, int64, string) (*biz.PaymentDO, *biz.PaymentRefund, error) {
 	return nil, nil, nil
 }
