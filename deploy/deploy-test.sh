@@ -33,7 +33,22 @@ compose=(
 )
 # !override in the overlay requires Compose >= 2.24.4. Fail before replacing
 # any running service if configuration, registry access or either image is invalid.
-"${compose[@]}" config --quiet
+# Compose stays the single source of truth for which keys are required, so a new
+# ${VAR:?...} in any compose file is enforced here without a second list to keep
+# in sync. Name the missing keys: the raw interpolation error does not say that
+# the server's .env predates the requirement that failed.
+if ! config_error="$("${compose[@]}" config --quiet 2>&1 >/dev/null)"; then
+  printf '%s\n' "$config_error" >&2
+  missing="$(printf '%s\n' "$config_error" |
+    sed -n 's/.*required variable \([A-Za-z_][A-Za-z0-9_]*\) is missing a value.*/\1/p' | sort -u)"
+  if [[ -n "$missing" ]]; then
+    echo "Missing required values in $env_file:" >&2
+    while IFS= read -r name; do printf '  %s\n' "$name" >&2; done <<< "$missing"
+    echo 'Fill them in from deploy/test.env.example; deploy/README.md explains the runtime database account, the migration DSN and the one-time upgrades an existing data volume needs.' >&2
+  fi
+  echo 'Compose configuration is invalid; no service was replaced.' >&2
+  exit 1
+fi
 # Provision read-only ACR docker login as the SSH deployment user beforehand.
 # Never forward CI push credentials to the server or build images here. The
 # dependency mirrors are copied into ACR by CI before this script runs.
