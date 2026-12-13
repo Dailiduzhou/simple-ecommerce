@@ -165,14 +165,15 @@ func (r *OrderRepo) CreateOrder(ctx context.Context, args biz.CreateOrderArgs) (
 				}
 				return err
 			}
-			if _, err := q.CreateOrderItem(ctx, db.CreateOrderItemParams{
+			inserted, err := q.CreateOrderItem(ctx, db.CreateOrderItemParams{
 				OrderID: order.ID, ProductID: snapshot.input.ProductID, Quantity: snapshot.input.Quantity,
 				UnitPriceMinor: snapshot.unitPrice, ProductNameSnapshot: snapshot.product.Name,
 				CoverImageSnapshot: snapshot.product.CoverImage,
-			}); err != nil {
+			})
+			if err != nil {
 				return err
 			}
-			items = append(items, toBizOrderItem(snapshot.input.ProductID, snapshot.product.CategoryID, snapshot.input.Quantity, snapshot.unitPrice, snapshot.product.Name, snapshot.product.CoverImage))
+			items = append(items, toBizOrderItem(snapshot.input.ProductID, snapshot.product.CategoryID, snapshot.input.Quantity, snapshot.unitPrice, snapshot.product.Name, snapshot.product.CoverImage, inserted.CoverMediaID.Int64))
 		}
 		result = toBizOrder(order)
 		result.Items = items
@@ -223,12 +224,11 @@ func (r *OrderRepo) CreateOrder(ctx context.Context, args biz.CreateOrderArgs) (
 	batchCacheInvalidations(ctx, func(ctx context.Context) {
 		if created {
 			r.invalidateUserLists(ctx, result.UserID, result.MerchantID)
-			for _, item := range result.Items {
-				bumpCacheGeneration(ctx, r.data.rdb, r.log, redisKey("product", item.ProductID, "gen"))
-				r.deleteKey(ctx, redisKey("product", item.ProductID))
-				bumpCacheGeneration(ctx, r.data.rdb, r.log, "product:list:gen")
-				bumpCacheGeneration(ctx, r.data.rdb, r.log, redisKey("product", "category", item.CategoryID, "gen"))
+			categories := make([]int64, len(result.Items))
+			for i, item := range result.Items {
+				categories[i] = item.CategoryID
 			}
+			invalidateProductLists(ctx, r.data, r.log, categories...)
 		}
 	})
 	return result, nil
@@ -310,10 +310,7 @@ func (r *OrderRepo) ListOngoingOrdersByUser(ctx context.Context, userID int64, l
 		return nil, err
 	}
 	limit, offset = pagination.Limit, pagination.Offset
-	genKey := redisKey("order", "user", "ongoing", userID, "gen")
-	version := readCacheGeneration(ctx, r.data.rdb, r.log, genKey)
-	cacheKey := generationCacheKey(version, redisKey("order", "user", "ongoing", userID, version.generation, limit, offset))
-	return r.listOrders(ctx, cacheKey, func() ([]db.Order, error) {
+	return r.listOrders(ctx, func() ([]db.Order, error) {
 		return querierFromContext(ctx, r.data.q).ListOngoingOrdersByUser(ctx, db.ListOngoingOrdersByUserParams{UserID: userID, Limit: limit, Offset: offset})
 	})
 }
@@ -324,10 +321,7 @@ func (r *OrderRepo) ListOrdersByMerchant(ctx context.Context, merchantID int64, 
 		return nil, err
 	}
 	limit, offset = pagination.Limit, pagination.Offset
-	genKey := redisKey("order", "merchant", merchantID, "gen")
-	version := readCacheGeneration(ctx, r.data.rdb, r.log, genKey)
-	cacheKey := generationCacheKey(version, redisKey("order", "merchant", merchantID, version.generation, ongoing, limit, offset))
-	return r.listOrders(ctx, cacheKey, func() ([]db.Order, error) {
+	return r.listOrders(ctx, func() ([]db.Order, error) {
 		return querierFromContext(ctx, r.data.q).ListOrdersByMerchant(ctx, db.ListOrdersByMerchantParams{MerchantID: merchantID, Ongoing: ongoing, LimitRows: limit, OffsetRows: offset})
 	})
 }
@@ -342,10 +336,7 @@ func (r *OrderRepo) ListAllOrders(ctx context.Context, ongoing bool, limit, offs
 		return nil, err
 	}
 	limit, offset = pagination.Limit, pagination.Offset
-	genKey := redisKey("order", "all", "gen")
-	version := readCacheGeneration(ctx, r.data.rdb, r.log, genKey)
-	cacheKey := generationCacheKey(version, redisKey("order", "all", version.generation, ongoing, limit, offset))
-	return r.listOrders(ctx, cacheKey, func() ([]db.Order, error) {
+	return r.listOrders(ctx, func() ([]db.Order, error) {
 		return querierFromContext(ctx, r.data.q).ListAllOrders(ctx, db.ListAllOrdersParams{Ongoing: ongoing, LimitRows: limit, OffsetRows: offset})
 	})
 }
@@ -360,45 +351,40 @@ func (r *OrderRepo) ListOrdersByUser(ctx context.Context, userID int64, limit, o
 		return nil, err
 	}
 	limit, offset = pagination.Limit, pagination.Offset
-	genKey := redisKey("order", "user", userID, "gen")
-	version := readCacheGeneration(ctx, r.data.rdb, r.log, genKey)
-	cacheKey := generationCacheKey(version, redisKey("order", "user", userID, version.generation, limit, offset))
-	return r.listOrders(ctx, cacheKey, func() ([]db.Order, error) {
+	return r.listOrders(ctx, func() ([]db.Order, error) {
 		return querierFromContext(ctx, r.data.q).ListOrdersByUser(ctx, db.ListOrdersByUserParams{UserID: userID, Limit: limit, Offset: offset})
 	})
 }
 
-func (r *OrderRepo) listOrders(ctx context.Context, cacheKey string, load func() ([]db.Order, error)) ([]biz.Order, error) {
-	return cacheAside(ctx, r.data, r.log, cacheKey, r.getListCache, r.setListCache, func() ([]biz.Order, error) {
-		rows, err := load()
-		if err != nil {
-			return nil, err
-		}
-		orders := make([]biz.Order, len(rows))
-		ids := make([]int64, len(rows))
-		for i, row := range rows {
-			orders[i] = toBizOrder(row)
-			orders[i].Items = []biz.OrderItem{}
-			ids[i] = row.ID
-		}
-		if len(ids) == 0 {
-			return orders, nil
-		}
-		items, err := querierFromContext(ctx, r.data.q).ListOrderItemsByOrderIDs(ctx, ids)
-		if err != nil {
-			return nil, err
-		}
-		byOrder := make(map[int64][]biz.OrderItem, len(ids))
-		for _, item := range items {
-			byOrder[item.OrderID] = append(byOrder[item.OrderID], toBizOrderItem(item.ProductID, 0, item.Quantity, item.UnitPriceMinor, item.ProductNameSnapshot, item.CoverImageSnapshot))
-		}
-		for i := range orders {
-			if list := byOrder[orders[i].ID]; len(list) > 0 {
-				orders[i].Items = list
-			}
-		}
+func (r *OrderRepo) listOrders(ctx context.Context, load func() ([]db.Order, error)) ([]biz.Order, error) {
+	rows, err := load()
+	if err != nil {
+		return nil, err
+	}
+	orders := make([]biz.Order, len(rows))
+	ids := make([]int64, len(rows))
+	for i, row := range rows {
+		orders[i] = toBizOrder(row)
+		orders[i].Items = []biz.OrderItem{}
+		ids[i] = row.ID
+	}
+	if len(ids) == 0 {
 		return orders, nil
-	})
+	}
+	items, err := querierFromContext(ctx, r.data.q).ListOrderItemsByOrderIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	byOrder := make(map[int64][]biz.OrderItem, len(ids))
+	for _, item := range items {
+		byOrder[item.OrderID] = append(byOrder[item.OrderID], toBizOrderItem(item.ProductID, 0, item.Quantity, item.UnitPriceMinor, item.ProductNameSnapshot, item.CoverImageSnapshot, item.CoverMediaID.Int64))
+	}
+	for i := range orders {
+		if list := byOrder[orders[i].ID]; len(list) > 0 {
+			orders[i].Items = list
+		}
+	}
+	return orders, nil
 }
 
 func (r *OrderRepo) CountOrdersByUser(ctx context.Context, userID int64) (int64, error) {
@@ -429,9 +415,6 @@ func (r *OrderRepo) CancelOrderByUser(ctx context.Context, id, userID int64) err
 		}
 		payments, err := q.ListPaymentsByOrderForUpdate(ctx, id)
 		if err != nil {
-			return err
-		}
-		if err := recoverUnsupportedPayments(ctx, q, r.data, r.log, payments); err != nil {
 			return err
 		}
 		hasActive := false
@@ -479,19 +462,31 @@ func (r *OrderRepo) loadItemsWithQuerier(ctx context.Context, q db.Querier, orde
 	}
 	items := make([]biz.OrderItem, len(rows))
 	for i, row := range rows {
-		items[i] = toBizOrderItem(row.ProductID, 0, row.Quantity, row.UnitPriceMinor, row.ProductNameSnapshot, row.CoverImageSnapshot)
+		items[i] = toBizOrderItem(row.ProductID, 0, row.Quantity, row.UnitPriceMinor, row.ProductNameSnapshot, row.CoverImageSnapshot, row.CoverMediaID.Int64)
 	}
 	return items, nil
 }
 
-func toBizOrderItem(productID, categoryID int64, quantity int32, price int64, name string, cover []byte) biz.OrderItem {
+func toBizOrderItem(productID, categoryID int64, quantity int32, price int64, name string, cover []byte, coverID int64) biz.OrderItem {
 	var media []biz.MediaInfo
 	_ = json.Unmarshal(cover, &media)
 	coverURL := ""
-	if len(media) > 0 {
+	if coverID == 0 && len(media) > 0 {
 		coverURL = media[0].OssURL
 	}
-	return biz.OrderItem{ProductID: productID, CategoryID: categoryID, ProductName: name, CoverImage: coverURL, Quantity: quantity, UnitPrice: price}
+	return biz.OrderItem{ProductID: productID, CategoryID: categoryID, ProductName: name, CoverImage: coverURL, CoverMediaID: coverID, Quantity: quantity, UnitPrice: price}
+}
+
+func (r *OrderRepo) OrderCoverObjects(ctx context.Context, orderIDs []int64) (map[int64]biz.ObjectRef, error) {
+	rows, err := r.data.DB(ctx).ListOrderCoverObjects(ctx, orderIDs)
+	if err != nil {
+		return nil, err
+	}
+	refs := make(map[int64]biz.ObjectRef, len(rows))
+	for _, row := range rows {
+		refs[row.ID] = biz.ObjectRef{Provider: row.Provider, Bucket: row.BucketName, Key: row.ObjectKey}
+	}
+	return refs, nil
 }
 
 func (r *OrderRepo) invalidateOrder(ctx context.Context, order biz.Order) {
@@ -512,18 +507,6 @@ func (r *OrderRepo) invalidateUserLists(ctx context.Context, userID, merchantID 
 		generations = append(generations, redisKey("order", "merchant", merchantID, "gen"))
 	}
 	scheduleCacheInvalidation(ctx, r.data.rdb, r.log, generations, deletes)
-}
-
-func (r *OrderRepo) getListCache(ctx context.Context, key string) ([]biz.Order, error) {
-	return readJSONCache[[]biz.Order](ctx, r.data, key)
-}
-
-func (r *OrderRepo) setListCache(ctx context.Context, key string, orders []biz.Order) {
-	writeJSONCache(ctx, r.data, r.log, key, orders, cacheTTL())
-}
-
-func (r *OrderRepo) deleteKey(ctx context.Context, key string) {
-	deleteJSONCache(ctx, r.data, r.log, key)
 }
 
 func toBizOrder(row db.Order) biz.Order {

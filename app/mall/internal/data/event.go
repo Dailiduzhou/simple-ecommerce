@@ -9,7 +9,7 @@ import (
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/biz"
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/data/db"
 	"github.com/go-kratos/kratos/v2/errors"
-	"github.com/go-kratos/kratos/v2/log"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -18,11 +18,10 @@ var _ biz.EventRepo = (*EventRepo)(nil)
 
 type EventRepo struct {
 	data *Data
-	log  *log.Helper
 }
 
-func NewEventRepo(data *Data, logger log.Logger) *EventRepo {
-	return &EventRepo{data: data, log: log.NewHelper(logger)}
+func NewEventRepo(data *Data) *EventRepo {
+	return &EventRepo{data: data}
 }
 
 func (r *EventRepo) CreateEvent(ctx context.Context, name string, status int16, coverImage []biz.MediaInfo, mediaAssets []biz.MediaInfo, description string, startAt time.Time, endAt time.Time) (*biz.Event, error) {
@@ -51,9 +50,7 @@ func (r *EventRepo) CreateEvent(ctx context.Context, name string, status int16, 
 		return nil, err
 	}
 
-	bizEvent := toBizEvent(e)
-	bumpCacheGeneration(ctx, r.data.rdb, r.log, eventGenerationKey(bizEvent.ID))
-	r.deleteListCaches(ctx)
+	bizEvent := toBizEvent(db.ScheduledEvent(e))
 	return &bizEvent, nil
 }
 
@@ -61,24 +58,21 @@ func (r *EventRepo) DeleteEvent(ctx context.Context, id int64) error {
 	if err := r.data.DB(ctx).SoftDeleteEvent(ctx, id); err != nil {
 		return err
 	}
-	bumpCacheGeneration(ctx, r.data.rdb, r.log, eventGenerationKey(id))
-	r.deleteListCaches(ctx)
 	return nil
 }
 
+// The database clock determines both membership and phase. A cached page can
+// become invalid at a boundary even when none of its rows have changed.
 func (r *EventRepo) GetEvent(ctx context.Context, id int64) (*biz.Event, error) {
-	key := generatedEntityCacheKey(ctx, r.data, r.log, eventGenerationKey(id), eventCacheKey(id))
-	return cacheAside(ctx, r.data, r.log, key, r.getCache, r.setCache, func() (*biz.Event, error) {
-		row, err := r.data.DB(ctx).GetEvent(ctx, id)
-		if stderrors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		value := toBizEvent(row)
-		return &value, nil
-	})
+	row, err := r.data.DB(ctx).GetEvent(ctx, id)
+	if stderrors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	value := toBizEvent(row)
+	return &value, nil
 }
 
 func (r *EventRepo) ListEvents(ctx context.Context, status *int32, limit int32, offset int32) ([]biz.Event, error) {
@@ -87,22 +81,18 @@ func (r *EventRepo) ListEvents(ctx context.Context, status *int32, limit int32, 
 			return nil, err
 		}
 	}
-	version := readCacheGeneration(ctx, r.data.rdb, r.log, "event:list:gen")
-	key := generationCacheKey(version, eventListPresenceCacheKey(version.generation, status, limit, offset))
-	return cacheAside(ctx, r.data, r.log, key, r.getListCache, r.setListCache, func() ([]biz.Event, error) {
-		var rows []db.Event
-		var err error
-		q := r.data.DB(ctx)
-		if status != nil {
-			rows, err = q.ListEventsByStatus(ctx, db.ListEventsByStatusParams{Status: int16(*status), Limit: limit, Offset: offset})
-		} else {
-			rows, err = q.ListEvents(ctx, db.ListEventsParams{Limit: limit, Offset: offset})
-		}
-		if err != nil {
-			return nil, err
-		}
-		return toBizEvents(rows), nil
-	})
+	var rows []db.ScheduledEvent
+	var err error
+	q := r.data.DB(ctx)
+	if status != nil {
+		rows, err = q.ListEventsByStatus(ctx, db.ListEventsByStatusParams{Status: int16(*status), Limit: limit, Offset: offset})
+	} else {
+		rows, err = q.ListEvents(ctx, db.ListEventsParams{Limit: limit, Offset: offset})
+	}
+	if err != nil {
+		return nil, err
+	}
+	return toBizEvents(rows), nil
 }
 
 func (r *EventRepo) UpdateEvent(ctx context.Context, id int64, name string, coverImage []biz.MediaInfo, mediaAssets []biz.MediaInfo, description string, startAt time.Time, endAt time.Time) (*biz.Event, error) {
@@ -131,9 +121,7 @@ func (r *EventRepo) UpdateEvent(ctx context.Context, id int64, name string, cove
 		return nil, err
 	}
 
-	bizEvent := toBizEvent(e)
-	bumpCacheGeneration(ctx, r.data.rdb, r.log, eventGenerationKey(id))
-	r.deleteListCaches(ctx)
+	bizEvent := toBizEvent(db.ScheduledEvent(e))
 	return &bizEvent, nil
 }
 
@@ -146,48 +134,25 @@ func (r *EventRepo) UpdateEventStatus(ctx context.Context, id int64, status int3
 		Status: int16(status),
 	}); err != nil {
 		if stderrors.Is(err, pgx.ErrNoRows) {
-			return errors.NotFound("EVENT_NOT_FOUND", "event not found")
+			event, err := r.GetEvent(ctx, id)
+			if err != nil {
+				return err
+			}
+			if event == nil {
+				return errors.NotFound("EVENT_NOT_FOUND", "event not found")
+			}
+			return errors.Conflict("EVENT_STATUS_CONFLICT", "change the event window before moving to an earlier phase")
 		}
 		return err
 	}
-	bumpCacheGeneration(ctx, r.data.rdb, r.log, eventGenerationKey(id))
-	r.deleteListCaches(ctx)
 	return nil
-}
-
-func (r *EventRepo) getCache(ctx context.Context, key string) (*biz.Event, error) {
-	return readJSONCache[*biz.Event](ctx, r.data, key)
-}
-
-func (r *EventRepo) getListCache(ctx context.Context, key string) ([]biz.Event, error) {
-	return readJSONCache[[]biz.Event](ctx, r.data, key)
-}
-
-func (r *EventRepo) setCache(ctx context.Context, key string, value *biz.Event) {
-	writeJSONCache(ctx, r.data, r.log, key, value, cacheTTL())
-}
-
-func (r *EventRepo) setListCache(ctx context.Context, key string, value []biz.Event) {
-	writeJSONCache(ctx, r.data, r.log, key, value, cacheTTL())
-}
-
-func (r *EventRepo) deleteListCaches(ctx context.Context) {
-	bumpCacheGeneration(ctx, r.data.rdb, r.log, "event:list:gen")
-}
-
-func eventGenerationKey(id int64) string {
-	return redisKey("event", id, "gen")
-}
-
-func eventCacheKey(id int64) string {
-	return redisKey("event", id)
 }
 
 func toPgTimestamp(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()}
 }
 
-func toBizEvent(e db.Event) biz.Event {
+func toBizEvent(e db.ScheduledEvent) biz.Event {
 	return biz.Event{
 		ID:          e.ID,
 		Name:        e.Name,
@@ -203,18 +168,10 @@ func toBizEvent(e db.Event) biz.Event {
 	}
 }
 
-func toBizEvents(es []db.Event) []biz.Event {
+func toBizEvents(es []db.ScheduledEvent) []biz.Event {
 	result := make([]biz.Event, len(es))
 	for i, e := range es {
 		result[i] = toBizEvent(e)
 	}
 	return result
-}
-
-func eventListPresenceCacheKey(generation int64, status *int32, limit, offset int32) string {
-	// Pages created by older instances used only start_at as their sort key.
-	if status == nil {
-		return redisKey("event", "list", "start-id", generation, "all", limit, offset)
-	}
-	return redisKey("event", "list", "start-id", generation, "status", *status, limit, offset)
 }

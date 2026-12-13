@@ -54,7 +54,7 @@ func TestOrderUsecase_ReadAuthorizationAndShippingSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			shipping := &OrderShippingSnapshot{ReceiverName: "buyer", ReceiverPhoneEncrypt: cipher, DetailAddress: "checkout address"}
 			repo := &authorizedOrderReadRepo{orderUsecaseRepo: orderUsecaseRepo{order: Order{ID: 7, UserID: 42, Shipping: shipping}}}
-			uc := NewConfiguredOrderUsecase(repo, nil, OrderPolicy{}, &conf.Auth{PhoneSecret: secret}, log.DefaultLogger)
+			uc := NewConfiguredOrderUsecase(repo, nil, OrderPolicy{}, &conf.Auth{PhoneSecret: secret}, nil, MediaPolicy{}, log.DefaultLogger)
 			order, err := uc.GetOrder(context.Background(), 7, tc.actor)
 			if tc.allowed {
 				require.NoError(t, err)

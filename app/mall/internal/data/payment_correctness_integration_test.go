@@ -331,30 +331,51 @@ func TestOverdueRiverScanReachesLost101stJobIntegration(t *testing.T) {
 	require.Equal(t, int64(1), count)
 }
 
-func TestUndispatchedUnsupportedPaymentRecoveryIntegration(t *testing.T) {
-	for _, action := range []string{"pay", "cancel", "expire"} {
-		t.Run(action, func(t *testing.T) {
-			f := newCorrectnessFixture(t)
-			orderID, paymentID, _ := f.seedPayment(t, biz.PaymentStatusCreating)
-			_, err := f.pool.Exec(f.ctx, `UPDATE payments SET pay_channel='alipay:invalid' WHERE id=$1`, paymentID)
-			require.NoError(t, err)
-			mq := NewPaymentMQRepo(f.riverClient, log.DefaultLogger)
-			switch action {
-			case "pay":
-				payment, err := NewPaymentRepo(f.data, f.tx, log.DefaultLogger).CreatePayment(f.ctx, biz.CreatePaymentArgs{
-					OrderID: orderID, UserID: f.userID, MerchantID: f.merchantID, Amount: 12345, Currency: "CNY", Method: "alipay:wap", OutTradeNo: f.prefix + "_replacement"})
-				require.NoError(t, err)
-				require.NotEqual(t, paymentID, payment.ID)
-			case "cancel":
-				require.NoError(t, NewOrderRepo(f.data, f.tx, log.DefaultLogger).CancelOrderByUser(f.ctx, orderID, f.userID))
-			case "expire":
-				_, err := f.pool.Exec(f.ctx, `UPDATE orders SET expires_at=now()-interval '1 hour' WHERE id=$1`, orderID)
-				require.NoError(t, err)
-				require.NoError(t, NewOrderExpiryRepo(f.data, f.tx, mq, log.DefaultLogger).ExpireOrder(f.ctx, orderID))
-			}
-			var status string
-			require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT status FROM payments WHERE id=$1`, paymentID).Scan(&status))
-			require.Equal(t, biz.PaymentStatusFailed, status)
-		})
-	}
+func TestQueryPaymentMismatchRequiresReviewIntegration(t *testing.T) {
+	f := newCorrectnessFixture(t)
+	orderID, paymentID, trade := f.seedPayment(t, biz.PaymentStatusPending)
+	_, err := f.pool.Exec(f.ctx, "UPDATE payments SET pay_channel='alipay:app' WHERE id=$1", paymentID)
+	require.NoError(t, err)
+	repo := NewPaymentRepo(f.data, f.tx, log.DefaultLogger)
+	gateway := &integrationCloseGateway{queries: 1, payment: &biz.PaymentDO{OutTradeNo: trade, Amount: 1, Currency: "CNY"}}
+	uc := biz.NewPaymentUsecase(gateway, repo, nil, nil, nil, f.tx, nil, log.DefaultLogger)
+	result, err := uc.QueryPayment(f.ctx, biz.Actor{ID: f.userID, Role: biz.RoleUser}, trade)
+	require.ErrorIs(t, err, biz.ErrPaymentReconciliationRequired)
+	require.Nil(t, result)
+	payment, err := f.data.q.GetPayment(f.ctx, paymentID)
+	require.NoError(t, err)
+	require.Equal(t, biz.PaymentStatusPending, payment.Status)
+	require.True(t, biz.ReconciliationNeedsReview(payment.ReconciliationStatus))
+	require.Equal(t, "amount_mismatch", payment.ReconciliationReason.String)
+	order, err := f.data.q.GetOrder(f.ctx, orderID)
+	require.NoError(t, err)
+	require.Equal(t, biz.OrderStatusPendingPayment, order.Status)
+}
+
+type staleRefundScan struct {
+	*PaymentRepo
+	scanned biz.PaymentRefund
+}
+
+func (r staleRefundScan) ListStalePendingRefunds(context.Context, time.Duration, int) ([]biz.PaymentRefund, error) {
+	return []biz.PaymentRefund{r.scanned}, nil
+}
+
+func TestRefundScanCannotReopenRejectedRefundIntegration(t *testing.T) {
+	f := newCorrectnessFixture(t)
+	_, paymentID := fulfillmentOrder(t, f)
+	repo := NewPaymentRepo(f.data, f.tx, log.DefaultLogger)
+	_, pending, err := repo.PreparePaymentRefund(f.ctx, paymentID, f.prefix+"_refund")
+	require.NoError(t, err)
+	scan := staleRefundScan{repo, *pending}
+	require.NoError(t, repo.RecordPaymentRefundError(f.ctx, pending.ID, "definitive rejection", true))
+	gateway := &integrationRefundGateway{f: f, t: t}
+	uc := biz.NewPaymentUsecase(gateway, scan, nil, nil, nil, f.tx, nil, log.DefaultLogger)
+	settled, err := uc.ReconcilePendingRefunds(f.ctx, time.Minute, 100)
+	require.NoError(t, err)
+	require.Zero(t, settled)
+	require.Zero(t, gateway.calls)
+	var status string
+	require.NoError(t, f.pool.QueryRow(f.ctx, "SELECT status FROM order_refunds WHERE id=$1", pending.ID).Scan(&status))
+	require.Equal(t, biz.PaymentRefundStatusFailed, status)
 }

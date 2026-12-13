@@ -80,7 +80,7 @@ func (r *ProductRepo) CreateProduct(ctx context.Context, merchantID, categoryID 
 		return nil, productWriteError(err)
 	}
 	bizProduct := toBizProduct(p)
-	r.invalidateProduct(ctx, bizProduct.ID, bizProduct.MerchantID, categoryID)
+	invalidateProductLists(ctx, r.data, r.log, categoryID)
 	return &bizProduct, nil
 }
 
@@ -97,52 +97,27 @@ func (r *ProductRepo) DecrProductStock(ctx context.Context, ID int64, amount int
 	if err != nil {
 		return 0, err
 	}
-	r.invalidateProduct(ctx, ID, product.MerchantID, product.CategoryID)
+	invalidateProductLists(ctx, r.data, r.log, product.CategoryID)
 	return stock, nil
 }
 
-func (r *ProductRepo) GetProduct(ctx context.Context, id int64) (*biz.Product, error) {
-	key := generatedEntityCacheKey(ctx, r.data, r.log, redisKey("product", id, "gen"), redisKey("product", id))
-	return cacheAside(ctx, r.data, r.log, key, r.getCache, r.setCache, func() (*biz.Product, error) {
-		row, err := r.data.DB(ctx).GetProduct(ctx, id)
-		if stderrors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		value := toBizProduct(row)
-		return &value, nil
-	})
-}
-
-// ListProducts serves the public listing; the management view of a merchant's
-// off-shelf products is cached under its own includeOffShelf key.
 func (r *ProductRepo) ListProducts(ctx context.Context, merchantID int64, includeOffShelf bool, limit int32, offset int32) ([]biz.Product, error) {
-	version := readCacheGeneration(ctx, r.data.rdb, r.log, "product:list:gen")
-	key := generationCacheKey(version, redisKey("product", "list", version.generation, merchantID, includeOffShelf, limit, offset))
-	return cacheAside(ctx, r.data, r.log, key, r.getListCache, r.setListCache, func() ([]biz.Product, error) {
-		rows, err := r.data.DB(ctx).ListProducts(ctx, db.ListProductsParams{IncludeOffShelf: includeOffShelf, MerchantID: optionalMerchantID(merchantID), LimitRows: limit, OffsetRows: offset})
-		if err != nil {
-			return nil, err
-		}
-		return toBizProducts(rows), nil
-	})
+	rows, err := r.data.DB(ctx).ListProducts(ctx, db.ListProductsParams{IncludeOffShelf: includeOffShelf, MerchantID: optionalMerchantID(merchantID), LimitRows: limit, OffsetRows: offset})
+	if err != nil {
+		return nil, err
+	}
+	return toBizProducts(rows), nil
 }
 
 func (r *ProductRepo) ListProductsByCategory(ctx context.Context, merchantID, categoryID int64, includeOffShelf bool, limit int32, offset int32) ([]biz.Product, error) {
-	version := readCacheGeneration(ctx, r.data.rdb, r.log, redisKey("product", "category", categoryID, "gen"))
-	key := generationCacheKey(version, redisKey("product", "category", categoryID, version.generation, merchantID, includeOffShelf, limit, offset))
-	return cacheAside(ctx, r.data, r.log, key, r.getListCache, r.setListCache, func() ([]biz.Product, error) {
-		rows, err := r.data.DB(ctx).ListProductsByCategory(ctx, db.ListProductsByCategoryParams{CategoryID: categoryID, IncludeOffShelf: includeOffShelf, MerchantID: optionalMerchantID(merchantID), LimitRows: limit, OffsetRows: offset})
-		if err != nil {
-			return nil, err
-		}
-		return toBizProducts(rows), nil
-	})
+	rows, err := r.data.DB(ctx).ListProductsByCategory(ctx, db.ListProductsByCategoryParams{CategoryID: categoryID, IncludeOffShelf: includeOffShelf, MerchantID: optionalMerchantID(merchantID), LimitRows: limit, OffsetRows: offset})
+	if err != nil {
+		return nil, err
+	}
+	return toBizProducts(rows), nil
 }
 
-func (r *ProductRepo) GetProductForManagement(ctx context.Context, id int64) (*biz.Product, error) {
+func (r *ProductRepo) GetProduct(ctx context.Context, id int64) (*biz.Product, error) {
 	q := querierFromContext(ctx, r.data.q)
 	row, err := q.GetProduct(ctx, id)
 	if stderrors.Is(err, pgx.ErrNoRows) {
@@ -172,7 +147,7 @@ func (r *ProductRepo) SoftDeleteProduct(ctx context.Context, id int64) error {
 	if err != nil {
 		return productWriteError(err)
 	}
-	r.invalidateProduct(ctx, id, existing.MerchantID, existing.CategoryID)
+	invalidateProductLists(ctx, r.data, r.log, existing.CategoryID)
 	return nil
 }
 
@@ -222,7 +197,7 @@ func (r *ProductRepo) UpdateProduct(ctx context.Context, id int64, categoryID in
 		return nil, productWriteError(err)
 	}
 	bizProduct := toBizProduct(p)
-	r.invalidateProduct(ctx, id, bizProduct.MerchantID, existing.CategoryID, categoryID)
+	invalidateProductLists(ctx, r.data, r.log, existing.CategoryID, categoryID)
 	return &bizProduct, nil
 }
 
@@ -259,7 +234,7 @@ func (r *ProductRepo) UpdateProductStatus(ctx context.Context, ID int64, status 
 	if err != nil {
 		return err
 	}
-	r.invalidateProduct(ctx, ID, updated.MerchantID, updated.CategoryID)
+	invalidateProductLists(ctx, r.data, r.log, updated.CategoryID)
 	return nil
 }
 
@@ -275,64 +250,6 @@ func lockCollectingMerchant(ctx context.Context, q db.Querier, merchantID int64)
 		return errors.BadRequest("PRODUCT_MERCHANT_ROLE_INVALID", "the collecting account must have the merchant role")
 	}
 	return nil
-}
-
-func (r *ProductRepo) getCache(ctx context.Context, key string) (*biz.Product, error) {
-	return readJSONCache[*biz.Product](ctx, r.data, key)
-}
-
-func (r *ProductRepo) getListCache(ctx context.Context, key string) ([]biz.Product, error) {
-	return readJSONCache[[]biz.Product](ctx, r.data, key)
-}
-
-func (r *ProductRepo) setCache(ctx context.Context, key string, value *biz.Product) {
-	writeJSONCache(ctx, r.data, r.log, key, value, cacheTTL())
-}
-
-func (r *ProductRepo) setListCache(ctx context.Context, key string, value []biz.Product) {
-	writeJSONCache(ctx, r.data, r.log, key, value, cacheTTL())
-}
-
-func (r *ProductRepo) deleteCache(ctx context.Context, key string) {
-	deleteJSONCache(ctx, r.data, r.log, key)
-}
-
-func (r *ProductRepo) invalidateProductLists(ctx context.Context, merchantID int64, categoryIDs ...int64) {
-	keys := []string{"product:list:gen"}
-	seen := make(map[int64]struct{}, len(categoryIDs))
-	for _, categoryID := range categoryIDs {
-		if categoryID <= 0 {
-			continue
-		}
-		if _, ok := seen[categoryID]; ok {
-			continue
-		}
-		seen[categoryID] = struct{}{}
-		keys = append(keys, redisKey("product", "category", categoryID, "gen"))
-	}
-	if merchantID > 0 {
-		keys = append(keys, redisKey("product", "merchant", merchantID, "gen"))
-	}
-	scheduleCacheInvalidation(ctx, r.data.rdb, r.log, keys, nil)
-}
-
-func (r *ProductRepo) invalidateProduct(ctx context.Context, productID, merchantID int64, categoryIDs ...int64) {
-	generations := []string{redisKey("product", productID, "gen"), "product:list:gen"}
-	seen := make(map[int64]struct{}, len(categoryIDs))
-	for _, id := range categoryIDs {
-		if id <= 0 {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		generations = append(generations, redisKey("product", "category", id, "gen"))
-	}
-	if merchantID > 0 {
-		generations = append(generations, redisKey("product", "merchant", merchantID, "gen"))
-	}
-	scheduleCacheInvalidation(ctx, r.data.rdb, r.log, generations, []string{redisKey("product", productID)})
 }
 
 func toBizProduct(p db.Product) biz.Product {

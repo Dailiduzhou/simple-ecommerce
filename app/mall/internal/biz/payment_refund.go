@@ -118,6 +118,9 @@ func (uc *paymentUsecase) ReconcilePendingRefunds(ctx context.Context, olderThan
 			continue
 		}
 
+		if result == nil {
+			continue // Already settled or rejected after the scan.
+		}
 		observability.PaymentRefundReconcile(ctx, "settled")
 		settled++
 	}
@@ -125,9 +128,15 @@ func (uc *paymentUsecase) ReconcilePendingRefunds(ctx context.Context, olderThan
 }
 
 func (uc *paymentUsecase) reconcileRefund(ctx context.Context, refund PaymentRefund) (*PaymentRefundResult, error) {
-	payment, err := uc.paymentRepo.GetPayment(ctx, refund.PaymentID)
+	payment, prepared, err := uc.paymentRepo.PreparePendingRefund(ctx, refund.PaymentID, refund.ID)
 	if err != nil {
 		return nil, err
+	}
+	if prepared == nil {
+		return nil, nil
+	}
+	if prepared.ID != refund.ID {
+		return nil, ErrPaymentStateConflict
 	}
 	method, err := ParsePaymentMethod(payment.Method)
 	if err != nil {
@@ -140,16 +149,7 @@ func (uc *paymentUsecase) reconcileRefund(ctx context.Context, refund PaymentRef
 	if !capabilities.SupportsRefund {
 		return nil, fmt.Errorf("provider %s does not support refund", method.Provider)
 	}
-	// Re-preparing under the payment lock re-validates amounts and state, and
-	// returns the existing refund record instead of creating a new one.
-	current, prepared, err := uc.paymentRepo.PreparePaymentRefund(ctx, refund.PaymentID, refund.OutRefundNo)
-	if err != nil {
-		return nil, err
-	}
-	if prepared.ID != refund.ID {
-		return nil, ErrPaymentStateConflict
-	}
-	return uc.executeRefund(ctx, method, current, prepared)
+	return uc.executeRefund(ctx, method, payment, prepared)
 }
 
 // Record exactly once, and count a deferral only after the pending row was

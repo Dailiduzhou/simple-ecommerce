@@ -107,6 +107,7 @@ type OrderItem struct {
 	Quantity            int32
 	UnitPriceMinor      int64
 	ProductNameSnapshot string
+	CoverMediaID        pgtype.Int8
 	CoverImageSnapshot  []byte
 	CreatedAt           pgtype.Timestamptz
 }
@@ -260,6 +261,20 @@ type ProductImage struct {
 	ProductID int64
 	MediaID   int64
 	Slot      int32
+}
+
+type ScheduledEvent struct {
+	ID          int64
+	Name        string
+	Status      int16
+	StartAt     pgtype.Timestamptz
+	EndAt       pgtype.Timestamptz
+	CoverImage  []byte
+	MediaAssets []byte
+	Description pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	DeletedAt   pgtype.Timestamptz
 }
 
 type ShippingAddress struct {

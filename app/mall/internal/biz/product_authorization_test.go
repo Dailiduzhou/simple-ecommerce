@@ -23,7 +23,7 @@ func (r *authzProducts) CreateProduct(_ context.Context, merchantID, _ int64, na
 	return &Product{MerchantID: merchantID, Name: name}, nil
 }
 
-func (r *authzProducts) GetProductForManagement(context.Context, int64) (*Product, error) {
+func (r *authzProducts) GetProduct(context.Context, int64) (*Product, error) {
 	return r.product, nil
 }
 

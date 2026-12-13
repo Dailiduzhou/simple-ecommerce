@@ -5,9 +5,11 @@ INSERT INTO order_items (
   quantity,
   unit_price_minor,
   product_name_snapshot,
-  cover_image_snapshot
+  cover_image_snapshot,
+  cover_media_id
 )
-VALUES ($1, $2, $3, $4, $5, $6)
+VALUES ($1, $2, $3, $4, $5, $6,
+        (SELECT media_id FROM product_images WHERE product_id = $2 AND slot = 0))
 RETURNING *;
 
 -- name: ListOrderItems :many
@@ -37,7 +39,7 @@ SELECT * FROM order_items WHERE order_id=ANY($1::bigint[])
 ORDER BY order_id, id;
 
 -- name: ListOrderProductCacheTargets :many
-SELECT DISTINCT p.id, p.category_id FROM products p
+SELECT DISTINCT p.category_id FROM products p
 JOIN order_items oi ON oi.product_id = p.id WHERE oi.order_id = $1;
 
 -- name: GetRestorableProductStock :one
@@ -51,3 +53,10 @@ FROM order_items oi
 JOIN orders o ON o.id = oi.order_id
 WHERE oi.product_id = $1
   AND o.status IN ('pending_payment', 'cancelling', 'paid');
+
+-- name: ListOrderCoverObjects :many
+-- Only order-bound private objects, never arbitrary product JSON locators.
+SELECT DISTINCT m.id, m.provider, m.bucket_name, m.object_key
+FROM order_items oi
+JOIN media_assets m ON m.id = oi.cover_media_id
+WHERE oi.order_id = ANY($1::bigint[]) AND m.status = 'ready';

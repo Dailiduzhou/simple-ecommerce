@@ -41,7 +41,7 @@ func TestCatalogDataRejectsInvalidStateBeforeQuery(t *testing.T) {
 	q := mockdb.NewMockQuerier(gomock.NewController(t))
 	d := newTestData(t, q, miniredis.RunT(t))
 	products := NewProductRepo(d, testTxManager{q: q}, log.DefaultLogger)
-	events := NewEventRepo(d, log.DefaultLogger)
+	events := NewEventRepo(d)
 	for _, status := range []int32{-1, 65537} {
 		require.Error(t, products.UpdateProductStatus(context.Background(), 42, status))
 		require.Error(t, events.UpdateEventStatus(context.Background(), 42, status))
@@ -51,5 +51,6 @@ func TestCatalogDataRejectsInvalidStateBeforeQuery(t *testing.T) {
 	q.EXPECT().GetProductMerchant(gomock.Any(), int64(42)).Return(int64(0), pgx.ErrNoRows)
 	require.ErrorIs(t, products.UpdateProductStatus(context.Background(), 42, 1), biz.ErrProductNotFound)
 	q.EXPECT().UpdateEventStatus(gomock.Any(), gomock.Any()).Return(db.Event{}, pgx.ErrNoRows)
+	q.EXPECT().GetEvent(gomock.Any(), int64(42)).Return(db.ScheduledEvent{}, pgx.ErrNoRows)
 	require.Error(t, events.UpdateEventStatus(context.Background(), 42, 1))
 }

@@ -116,6 +116,7 @@ const getOrderRefundByPaymentID = `-- name: GetOrderRefundByPaymentID :one
 SELECT id, order_id, user_id, payment_id, out_refund_no, total_amount_minor, refund_amount_minor, currency, reason, purpose, status, last_error, created_at, updated_at
 FROM order_refunds
 WHERE payment_id = $1
+FOR UPDATE
 `
 
 func (q *Queries) GetOrderRefundByPaymentID(ctx context.Context, paymentID pgtype.Int8) (OrderRefund, error) {

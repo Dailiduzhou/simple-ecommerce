@@ -15,15 +15,28 @@ import (
 )
 
 func TestReconciliationRetryAbsentAlipayCloseIntegration(t *testing.T) {
+	testReconcileAbsentAlipay(t, biz.PaymentStatusClosePending)
+}
+
+func TestReconciliationRetryUnissuedAlipayIntegration(t *testing.T) {
+	testReconcileAbsentAlipay(t, biz.PaymentStatusCreating)
+}
+
+func testReconcileAbsentAlipay(t *testing.T, status string) {
+	t.Helper()
 	f := newCorrectnessFixture(t)
-	orderID, paymentID, _ := f.seedPayment(t, biz.PaymentStatusClosePending)
+	orderID, paymentID, _ := f.seedPayment(t, status)
 	_, err := f.pool.Exec(f.ctx, `UPDATE orders SET expires_at=clock_timestamp()-interval '1 hour' WHERE id=$1`, orderID)
 	require.NoError(t, err)
 	_, err = f.pool.Exec(f.ctx, `INSERT INTO order_items(order_id,product_id,quantity,unit_price_minor,product_name_snapshot) VALUES($1,$2,1,12345,'snapshot')`, orderID, f.productID)
 	require.NoError(t, err)
 	_, err = f.pool.Exec(f.ctx, `UPDATE products SET stock=99 WHERE id=$1`, f.productID)
 	require.NoError(t, err)
-	_, err = f.pool.Exec(f.ctx, `UPDATE payments SET pay_channel='alipay:app',prepay_attempts=1,action_type='invoke',action_payload=jsonb_build_object('payload','signed','provider_account','account_1','channel_expires_at',clock_timestamp()-interval '1 hour') WHERE id=$1`, paymentID)
+	if status == biz.PaymentStatusCreating {
+		_, err = f.pool.Exec(f.ctx, "UPDATE payments SET pay_channel='alipay:wap',prepay_attempts=1,last_error='failed signing' WHERE id=$1", paymentID)
+	} else {
+		_, err = f.pool.Exec(f.ctx, `UPDATE payments SET pay_channel='alipay:app',prepay_attempts=1,action_type='invoke',action_payload=jsonb_build_object('payload','signed','provider_account','account_1','channel_expires_at',clock_timestamp()-interval '1 hour') WHERE id=$1`, paymentID)
+	}
 	require.NoError(t, err)
 	mq := NewPaymentMQRepo(f.riverClient, log.DefaultLogger)
 	payments := NewPaymentRepoWithJobs(f.data, f.tx, mq, log.DefaultLogger)

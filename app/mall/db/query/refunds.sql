@@ -17,7 +17,8 @@ RETURNING *;
 -- name: GetOrderRefundByPaymentID :one
 SELECT *
 FROM order_refunds
-WHERE payment_id = $1;
+WHERE payment_id = $1
+FOR UPDATE;
 
 -- name: RecordOrderRefundError :one
 UPDATE order_refunds

@@ -27,7 +27,7 @@ func versionedKeyForTest(t *testing.T, d *Data, key string) string {
 }
 
 func TestDetailNegativeCachesExpire(t *testing.T) {
-	for _, entity := range []string{"user", "product", "category", "event", "shipping_addr"} {
+	for _, entity := range []string{"user", "category", "shipping_addr"} {
 		t.Run(entity, func(t *testing.T) {
 			q := mockdb.NewMockQuerier(gomock.NewController(t))
 			mr := miniredis.RunT(t)
@@ -44,28 +44,11 @@ func TestDetailNegativeCachesExpire(t *testing.T) {
 					require.NoError(t, err)
 					require.Nil(t, value)
 				}
-			case "product":
-				key = redisKey("product", 42, "g", 0)
-				q.EXPECT().GetProduct(gomock.Any(), int64(42)).Return(db.Product{}, pgx.ErrNoRows).Times(2)
-				r := NewProductRepo(d, nil, log.DefaultLogger)
-				read = func() {
-					value, err := r.GetProduct(ctx, 42)
-					require.NoError(t, err)
-					require.Nil(t, value)
-				}
 			case "category":
 				q.EXPECT().GetCategory(gomock.Any(), int64(42)).Return(db.Category{}, pgx.ErrNoRows).Times(2)
 				r := NewCategoryRepo(d, log.DefaultLogger)
 				read = func() {
 					value, err := r.GetCategory(ctx, 42)
-					require.NoError(t, err)
-					require.Nil(t, value)
-				}
-			case "event":
-				q.EXPECT().GetEvent(gomock.Any(), int64(42)).Return(db.Event{}, pgx.ErrNoRows).Times(2)
-				r := NewEventRepo(d, log.DefaultLogger)
-				read = func() {
-					value, err := r.GetEvent(ctx, 42)
 					require.NoError(t, err)
 					require.Nil(t, value)
 				}
@@ -98,9 +81,9 @@ func TestCacheFallbackAndDatabaseErrors(t *testing.T) {
 			q := mockdb.NewMockQuerier(gomock.NewController(t))
 			mr := miniredis.RunT(t)
 			d := newTestData(t, q, mr)
-			r := NewProductRepo(d, nil, log.DefaultLogger)
+			r := NewCategoryRepo(d, log.DefaultLogger)
 			ctx := context.Background()
-			key := versionedKeyForTest(t, d, "product:42:g:0")
+			key := versionedKeyForTest(t, d, "category:42:g:0")
 			switch failure {
 			case "invalid_json":
 				require.NoError(t, mr.Set(key, "{broken"))
@@ -111,16 +94,16 @@ func TestCacheFallbackAndDatabaseErrors(t *testing.T) {
 				require.NoError(t, d.rdb.Close())
 			}
 			if failure == "database_error" {
-				q.EXPECT().GetProduct(gomock.Any(), int64(42)).Return(db.Product{}, pgx.ErrTxClosed).Times(2)
+				q.EXPECT().GetCategory(gomock.Any(), int64(42)).Return(db.Category{}, pgx.ErrTxClosed).Times(2)
 			} else {
 				calls := 1
 				if failure == "unavailable" {
 					calls = 2
 				}
-				q.EXPECT().GetProduct(gomock.Any(), int64(42)).Return(db.Product{ID: 42, Name: "database"}, nil).Times(calls)
+				q.EXPECT().GetCategory(gomock.Any(), int64(42)).Return(db.Category{ID: 42, Name: "database"}, nil).Times(calls)
 			}
 			for range 2 {
-				value, err := r.GetProduct(ctx, 42)
+				value, err := r.GetCategory(ctx, 42)
 				if failure == "database_error" {
 					require.ErrorIs(t, err, pgx.ErrTxClosed)
 					require.Nil(t, value)
@@ -135,7 +118,7 @@ func TestCacheFallbackAndDatabaseErrors(t *testing.T) {
 }
 
 func TestGenerationFailureNeverReadsOrWritesGenerationZero(t *testing.T) {
-	for _, entity := range []string{"product", "product_category", "event", "order", "ongoing_order", "payment"} {
+	for _, entity := range []string{"product", "product_category", "order", "ongoing_order", "payment"} {
 		t.Run(entity, func(t *testing.T) {
 			q := mockdb.NewMockQuerier(gomock.NewController(t))
 			mr := miniredis.RunT(t)
@@ -145,48 +128,43 @@ func TestGenerationFailureNeverReadsOrWritesGenerationZero(t *testing.T) {
 			var read func()
 			switch entity {
 			case "product", "product_category":
-				r := NewProductRepo(d, nil, log.DefaultLogger)
+				r := NewProductRepo(d, testTxManager{q: q}, log.DefaultLogger)
 				if entity == "product" {
-					genKey, oldKey = "product:list:gen", "product:list:0:0:10:0"
+					genKey, oldKey = "product:list:gen", "product:page:0:0:false:0:10:0"
+					q.EXPECT().CountProducts(gomock.Any(), gomock.Any()).Return(int64(1), nil).Times(2)
 					q.EXPECT().ListProducts(gomock.Any(), db.ListProductsParams{LimitRows: 10}).Return([]db.Product{}, nil).Times(2)
 					read = func() {
-						rows, err := r.ListProducts(ctx, 0, false, 10, 0)
+						rows, _, err := r.ListProductPage(ctx, 0, 0, false, 10, 0)
 						require.NoError(t, err)
 						require.Empty(t, rows)
 					}
 				} else {
-					genKey, oldKey = "product:category:7:gen", "product:category:7:0:0:10:0"
+					genKey, oldKey = "product:category:7:gen", "product:page:0:7:false:0:10:0"
+					q.EXPECT().CountProductsByCategory(gomock.Any(), gomock.Any()).Return(int64(1), nil).Times(2)
 					q.EXPECT().ListProductsByCategory(gomock.Any(), db.ListProductsByCategoryParams{CategoryID: 7, LimitRows: 10}).Return([]db.Product{}, nil).Times(2)
 					read = func() {
-						rows, err := r.ListProductsByCategory(ctx, 0, 7, false, 10, 0)
+						rows, _, err := r.ListProductPage(ctx, 0, 7, false, 10, 0)
 						require.NoError(t, err)
 						require.Empty(t, rows)
 					}
 				}
-			case "event":
-				genKey, oldKey = "event:list:gen", "event:list:0:all:10:0"
-				q.EXPECT().ListEvents(gomock.Any(), db.ListEventsParams{Limit: 10}).Return([]db.Event{}, nil).Times(2)
-				r := NewEventRepo(d, log.DefaultLogger)
-				read = func() {
-					rows, err := r.ListEvents(ctx, nil, 10, 0)
-					require.NoError(t, err)
-					require.Empty(t, rows)
-				}
 			case "order", "ongoing_order":
-				r := &OrderRepo{data: d, log: log.NewHelper(log.DefaultLogger)}
+				r := &OrderRepo{data: d, tx: testTxManager{q: q}, log: log.NewHelper(log.DefaultLogger)}
 				if entity == "order" {
-					genKey, oldKey = "order:user:7:gen", "order:user:7:0:10:0"
+					genKey, oldKey = "order:user:7:gen", "order:page:0:7:false:0:10:0"
+					q.EXPECT().CountOrdersByUser(gomock.Any(), gomock.Any()).Return(int64(1), nil).Times(2)
 					q.EXPECT().ListOrdersByUser(gomock.Any(), db.ListOrdersByUserParams{UserID: 7, Limit: 10}).Return([]db.Order{}, nil).Times(2)
 					read = func() {
-						rows, err := r.ListOrdersByUser(ctx, 7, 10, 0)
+						rows, _, err := r.ListOrderPage(ctx, biz.ListOrdersReq{UserID: 7, Limit: 10})
 						require.NoError(t, err)
 						require.Empty(t, rows)
 					}
 				} else {
-					genKey, oldKey = "order:user:ongoing:7:gen", "order:user:ongoing:7:0:20:0"
+					genKey, oldKey = "order:user:ongoing:7:gen", "order:page:0:7:true:0:20:0"
+					q.EXPECT().CountOngoingOrdersByUser(gomock.Any(), gomock.Any()).Return(int64(1), nil).Times(2)
 					q.EXPECT().ListOngoingOrdersByUser(gomock.Any(), db.ListOngoingOrdersByUserParams{UserID: 7, Limit: 20}).Return([]db.Order{}, nil).Times(2)
 					read = func() {
-						rows, err := r.ListOngoingOrdersByUser(ctx, 7, 20, 0)
+						rows, _, err := r.ListOrderPage(ctx, biz.ListOrdersReq{UserID: 7, Limit: 20, Ongoing: true})
 						require.NoError(t, err)
 						require.Empty(t, rows)
 					}
@@ -203,7 +181,7 @@ func TestGenerationFailureNeverReadsOrWritesGenerationZero(t *testing.T) {
 			}
 			oldKey = versionedKeyForTest(t, d, oldKey)
 			require.NoError(t, mr.Set(cacheGenerationStorageKey(genKey), "invalid-generation"))
-			oldValue := `[{"ID":99}]`
+			oldValue := `{"Items":[{"ID":99}],"Total":1}`
 			if entity == "payment" {
 				oldValue = `{"ID":99}`
 			}
@@ -374,7 +352,7 @@ func TestProductSingleflightSeparatesGenerations(t *testing.T) {
 		t.Run(map[bool]string{false: "all", true: "category"}[byCategory], func(t *testing.T) {
 			q := mockdb.NewMockQuerier(gomock.NewController(t))
 			mr := miniredis.RunT(t)
-			r := NewProductRepo(newTestData(t, q, mr), nil, log.DefaultLogger)
+			r := NewProductRepo(newTestData(t, q, mr), testTxManager{q: q}, log.DefaultLogger)
 			started, release := make(chan struct{}), make(chan struct{})
 			oldDone := make(chan struct{})
 			defer func() {
@@ -390,17 +368,23 @@ func TestProductSingleflightSeparatesGenerations(t *testing.T) {
 			genKey := "product:list:gen"
 			if byCategory {
 				params := db.ListProductsByCategoryParams{CategoryID: 7, LimitRows: 10}
+				q.EXPECT().CountProductsByCategory(gomock.Any(), gomock.Any()).Return(int64(1), nil).Times(2)
 				old := q.EXPECT().ListProductsByCategory(gomock.Any(), params).DoAndReturn(func(context.Context, db.ListProductsByCategoryParams) ([]db.Product, error) { return loadOld() })
 				q.EXPECT().ListProductsByCategory(gomock.Any(), params).Return([]db.Product{{ID: 1, Name: "new"}}, nil).After(old)
 				genKey = "product:category:7:gen"
 				read = func() ([]biz.Product, error) {
-					return r.ListProductsByCategory(context.Background(), 0, 7, false, 10, 0)
+					rows, _, err := r.ListProductPage(context.Background(), 0, 7, false, 10, 0)
+					return rows, err
 				}
 			} else {
 				params := db.ListProductsParams{LimitRows: 10}
+				q.EXPECT().CountProducts(gomock.Any(), gomock.Any()).Return(int64(1), nil).Times(2)
 				old := q.EXPECT().ListProducts(gomock.Any(), params).DoAndReturn(func(context.Context, db.ListProductsParams) ([]db.Product, error) { return loadOld() })
 				q.EXPECT().ListProducts(gomock.Any(), params).Return([]db.Product{{ID: 1, Name: "new"}}, nil).After(old)
-				read = func() ([]biz.Product, error) { return r.ListProducts(context.Background(), 0, false, 10, 0) }
+				read = func() ([]biz.Product, error) {
+					rows, _, err := r.ListProductPage(context.Background(), 0, 0, false, 10, 0)
+					return rows, err
+				}
 			}
 			go func() {
 				defer close(oldDone)

@@ -85,9 +85,12 @@ func (uc *paymentUsecase) QueryPayment(ctx context.Context, actor Actor, outTrad
 		return nil, err
 	}
 	if result.TradeState.IsTerminal() {
-		err = uc.paymentRepo.ApplyPayQuery(ctx, CheckPayArgs{PaymentID: payment.ID, Provider: method.Provider, Trigger: "api_query"}, result)
+		err = uc.paymentRepo.ApplyPayQuery(ctx, CheckPayArgs{PaymentID: payment.ID, Provider: method.Provider, Trigger: "api_query", Synchronous: true}, result)
+		if err != nil {
+			return nil, err
+		}
 	}
-	return result, err
+	return result, nil
 }
 
 func (uc *paymentUsecase) ClosePayment(ctx context.Context, actor Actor, outTradeNo string) (*PaymentCloseResult, error) {
@@ -115,7 +118,7 @@ func (uc *paymentUsecase) ClosePayment(ctx context.Context, actor Actor, outTrad
 	if uc.paymentJobs == nil {
 		return nil, errors.ServiceUnavailable("PAYMENT_MQ_NOT_CONFIGURED", "payment mq is required for reliable close")
 	}
-	closeArgs := CheckPayArgs{PaymentID: payment.ID, Provider: method.Provider, Trigger: PaymentTriggerAPIClose}
+	closeArgs := CheckPayArgs{PaymentID: payment.ID, Provider: method.Provider, Trigger: PaymentTriggerAPIClose, Synchronous: true}
 	if err := uc.paymentRepo.MarkPayClosePending(ctx, closeArgs); err != nil {
 		return nil, err
 	}
@@ -143,8 +146,11 @@ func (uc *paymentUsecase) ClosePayment(ctx context.Context, actor Actor, outTrad
 			Method: method, OutTradeNo: payment.OutTradeNo, TransactionID: result.TransactionID,
 			TradeState: TradeStateClosed, Amount: payment.Amount, Currency: payment.Currency,
 		})
+		if err != nil {
+			return nil, err
+		}
 	}
-	return result, err
+	return result, nil
 }
 
 // authorizeOrder lets a payment reader see the order if they are the buyer,

@@ -115,7 +115,7 @@ func TestCatalogInvalidInputThroughHTTPAndGRPC(t *testing.T) {
 
 type transportCatalog struct{ biz.ProductRepo }
 
-func (transportCatalog) GetProductForManagement(_ context.Context, id int64) (*biz.Product, error) {
+func (transportCatalog) GetProduct(_ context.Context, id int64) (*biz.Product, error) {
 	if id != 5 {
 		return nil, nil
 	}

@@ -39,16 +39,17 @@ func TestReviewRefundPurposesAndCacheIntegration(t *testing.T) {
 				products := NewProductRepo(f.data, f.tx, log.DefaultLogger)
 				orders := NewOrderRepo(f.data, f.tx, log.DefaultLogger)
 				payments := NewPaymentRepo(f.data, f.tx, log.DefaultLogger)
-				// Warm entity, category, all-products and both order-list projections.
+				loaders := orderProjectionLoaders(orders, f.userID, f.merchantID)
+				// Warm product and order pages.
 				_, err = products.GetProduct(f.ctx, f.productID)
 				require.NoError(t, err)
-				_, err = products.ListProducts(f.ctx, 0, false, 20, 0)
+				_, _, err = products.ListProductPage(f.ctx, 0, 0, false, 20, 0)
 				require.NoError(t, err)
-				_, err = products.ListProductsByCategory(f.ctx, 0, f.categoryID, false, 20, 0)
+				_, _, err = products.ListProductPage(f.ctx, 0, f.categoryID, false, 20, 0)
 				require.NoError(t, err)
-				_, err = orders.ListOrdersByUser(f.ctx, f.userID, 20, 0)
+				_, err = loaders["buyer all"](f.ctx)
 				require.NoError(t, err)
-				_, err = orders.ListOngoingOrdersByUser(f.ctx, f.userID, 20, 0)
+				_, err = loaders["buyer ongoing"](f.ctx)
 				require.NoError(t, err)
 				_, refund, err := payments.PreparePaymentRefund(f.ctx, paymentID, outTradeNo+"_refund")
 				require.NoError(t, err)
@@ -77,9 +78,9 @@ func TestReviewRefundPurposesAndCacheIntegration(t *testing.T) {
 				for _, byCategory := range []bool{false, true} {
 					var page []biz.Product
 					if byCategory {
-						page, err = products.ListProductsByCategory(f.ctx, 0, f.categoryID, false, 20, 0)
+						page, _, err = products.ListProductPage(f.ctx, 0, f.categoryID, false, 20, 0)
 					} else {
-						page, err = products.ListProducts(f.ctx, 0, false, 20, 0)
+						page, _, err = products.ListProductPage(f.ctx, 0, 0, false, 20, 0)
 					}
 					require.NoError(t, err)
 					require.Len(t, page, 1)
@@ -88,10 +89,10 @@ func TestReviewRefundPurposesAndCacheIntegration(t *testing.T) {
 				order, err := orders.GetOrder(f.ctx, orderID)
 				require.NoError(t, err)
 				require.Equal(t, orderStatus, order.Status)
-				page, err := orders.ListOrdersByUser(f.ctx, f.userID, 20, 0)
+				page, err := loaders["buyer all"](f.ctx)
 				require.NoError(t, err)
 				require.Equal(t, orderStatus, page[0].Status)
-				ongoing, err := orders.ListOngoingOrdersByUser(f.ctx, f.userID, 20, 0)
+				ongoing, err := loaders["buyer ongoing"](f.ctx)
 				require.NoError(t, err)
 				if purpose == biz.RefundDuplicate {
 					require.Len(t, ongoing, 1)

@@ -82,8 +82,6 @@ type ProductRepo interface {
 	CreateProduct(ctx context.Context, merchantID, categoryID int64, name string, price decimal.Decimal, discount decimal.Decimal, stock int32, status int16, coverImage []MediaInfo, mediaAssets []MediaInfo, descrption string) (*Product, error)
 	DecrProductStock(ctx context.Context, ID int64, amount int32) (int32, error)
 	GetProduct(ctx context.Context, id int64) (*Product, error)
-	// GetProductForManagement bypasses the read cache for authorization decisions.
-	GetProductForManagement(ctx context.Context, id int64) (*Product, error)
 	// ListProductPage: includeOffShelf is a merchant's management view.
 	ListProductPage(ctx context.Context, merchantID, categoryID int64, includeOffShelf bool, limit, offset int32) ([]Product, int64, error)
 	SoftDeleteProduct(ctx context.Context, id int64) error
@@ -116,7 +114,7 @@ func (uc *productUsecase) requireProductManager(ctx context.Context, actor Actor
 	if id <= 0 {
 		return nil, ErrProductNotFound
 	}
-	product, err := uc.repo.GetProductForManagement(ctx, id)
+	product, err := uc.repo.GetProduct(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +177,7 @@ func (uc *productUsecase) CreateProduct(ctx context.Context, actor Actor, mercha
 func (uc *productUsecase) GetProduct(ctx context.Context, actor Actor, id int64) (*Product, error) {
 	// Cache invalidation is eventually consistent on failure. Decide visibility
 	// using the authoritative row, not a potentially stale on-shelf snapshot.
-	product, err := uc.repo.GetProductForManagement(ctx, id)
+	product, err := uc.repo.GetProduct(ctx, id)
 	if err != nil {
 		return nil, err
 	}

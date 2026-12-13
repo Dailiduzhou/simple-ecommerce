@@ -27,7 +27,7 @@ func (g shippingIDGenerator) GenerateOrderNo64(string, int64) string { return g.
 
 func shippingOrderUsecase(f *correctnessFixture, tx biz.TxManager) biz.OrderUsecase {
 	repo := NewOrderRepoWithJobs(f.data, tx, NewPaymentMQRepo(f.riverClient, log.DefaultLogger), integrationAuthConfig(), log.DefaultLogger)
-	return biz.NewConfiguredOrderUsecase(repo, shippingIDGenerator{f.prefix}, biz.OrderPolicy{}, integrationAuthConfig(), log.DefaultLogger)
+	return biz.NewConfiguredOrderUsecase(repo, shippingIDGenerator{f.prefix}, biz.OrderPolicy{}, integrationAuthConfig(), nil, biz.MediaPolicy{}, log.DefaultLogger)
 }
 func shippingCheckout(f *correctnessFixture) *biz.CreateOrderReq {
 	return &biz.CreateOrderReq{UserID: f.userID, AddressID: f.addressID, IdempotencyKey: f.prefix + "_checkout",

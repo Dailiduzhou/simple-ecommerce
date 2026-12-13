@@ -61,9 +61,6 @@ func (r *PaymentRepo) CreatePayment(ctx context.Context, args biz.CreatePaymentA
 		if err != nil {
 			return err
 		}
-		if err := recoverUnsupportedPayments(ctx, q, r.data, r.log, payments); err != nil {
-			return err
-		}
 		for _, payment := range payments {
 			if biz.ReconciliationNeedsReview(payment.ReconciliationStatus) {
 				return biz.ErrPaymentReconciliationRequired

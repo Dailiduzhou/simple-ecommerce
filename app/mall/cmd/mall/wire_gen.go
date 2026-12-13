@@ -66,7 +66,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, snow
 	productUsecase := biz.NewProductUsecase(productRepo, logger)
 	categoryRepo := data.NewCategoryRepo(dataData, logger)
 	categoryUsecase := biz.NewCategoryUsecase(categoryRepo, logger)
-	eventRepo := data.NewEventRepo(dataData, logger)
+	eventRepo := data.NewEventRepo(dataData)
 	eventUsecase := biz.NewEventUsecase(eventRepo, logger)
 	wellnessUsecase := biz.NewWellnessUsecase()
 	mallService := service.NewMallService(productUsecase, categoryUsecase, eventUsecase, wellnessUsecase, logger)
@@ -86,7 +86,21 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, snow
 		return nil, nil, err
 	}
 	orderPolicy := data.NewOrderPolicy(payment)
-	orderUsecase := biz.NewConfiguredOrderUsecase(orderRepo, snowflakeGenerator, orderPolicy, auth, logger)
+	objectStorage, err := data.NewObjectStorage(storage)
+	if err != nil {
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	mediaPolicy, err := data.NewMediaPolicy(storage)
+	if err != nil {
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	orderUsecase := biz.NewConfiguredOrderUsecase(orderRepo, snowflakeGenerator, orderPolicy, auth, objectStorage, mediaPolicy, logger)
 	orderFulfillmentUsecase := biz.NewOrderFulfillmentUsecase(orderRepo)
 	orderService := service.NewOrderService(orderUsecase, orderFulfillmentUsecase)
 	v, err := data.NewPaymentAdapters(payment, logger)
@@ -106,20 +120,6 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, snow
 	paymentReconciliationUsecase := biz.NewPaymentReconciliationUsecase(paymentReconciliationRepo)
 	paymentService := service.NewPaymentService(paymentUsecase, paymentJobUsecase, paymentReconciliationUsecase, logger)
 	postRepo := data.NewPostRepo(dataData, txManager, mediaRepo)
-	objectStorage, err := data.NewObjectStorage(storage)
-	if err != nil {
-		cleanup3()
-		cleanup2()
-		cleanup()
-		return nil, nil, err
-	}
-	mediaPolicy, err := data.NewMediaPolicy(storage)
-	if err != nil {
-		cleanup3()
-		cleanup2()
-		cleanup()
-		return nil, nil, err
-	}
 	postUsecase := biz.NewPostUsecase(postRepo, objectStorage, mediaPolicy)
 	commentRepo := data.NewCommentRepo(dataData, txManager)
 	commentUsecase := biz.NewCommentUsecase(commentRepo)

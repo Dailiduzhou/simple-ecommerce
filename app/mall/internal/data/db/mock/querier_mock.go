@@ -377,10 +377,10 @@ func (mr *MockQuerierMockRecorder) CreateComment(ctx, arg interface{}) *gomock.C
 }
 
 // CreateEvent mocks base method.
-func (m *MockQuerier) CreateEvent(ctx context.Context, arg db.CreateEventParams) (db.Event, error) {
+func (m *MockQuerier) CreateEvent(ctx context.Context, arg db.CreateEventParams) (db.CreateEventRow, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CreateEvent", ctx, arg)
-	ret0, _ := ret[0].(db.Event)
+	ret0, _ := ret[0].(db.CreateEventRow)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -852,10 +852,10 @@ func (mr *MockQuerierMockRecorder) GetDefaultShippingAddress(ctx, userID interfa
 }
 
 // GetEvent mocks base method.
-func (m *MockQuerier) GetEvent(ctx context.Context, id int64) (db.Event, error) {
+func (m *MockQuerier) GetEvent(ctx context.Context, id int64) (db.ScheduledEvent, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetEvent", ctx, id)
-	ret0, _ := ret[0].(db.Event)
+	ret0, _ := ret[0].(db.ScheduledEvent)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -1539,10 +1539,10 @@ func (mr *MockQuerierMockRecorder) ListCommentReplies(ctx, arg interface{}) *gom
 }
 
 // ListEvents mocks base method.
-func (m *MockQuerier) ListEvents(ctx context.Context, arg db.ListEventsParams) ([]db.Event, error) {
+func (m *MockQuerier) ListEvents(ctx context.Context, arg db.ListEventsParams) ([]db.ScheduledEvent, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListEvents", ctx, arg)
-	ret0, _ := ret[0].([]db.Event)
+	ret0, _ := ret[0].([]db.ScheduledEvent)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -1554,10 +1554,10 @@ func (mr *MockQuerierMockRecorder) ListEvents(ctx, arg interface{}) *gomock.Call
 }
 
 // ListEventsByStatus mocks base method.
-func (m *MockQuerier) ListEventsByStatus(ctx context.Context, arg db.ListEventsByStatusParams) ([]db.Event, error) {
+func (m *MockQuerier) ListEventsByStatus(ctx context.Context, arg db.ListEventsByStatusParams) ([]db.ScheduledEvent, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListEventsByStatus", ctx, arg)
-	ret0, _ := ret[0].([]db.Event)
+	ret0, _ := ret[0].([]db.ScheduledEvent)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -1581,6 +1581,21 @@ func (m *MockQuerier) ListOngoingOrdersByUser(ctx context.Context, arg db.ListOn
 func (mr *MockQuerierMockRecorder) ListOngoingOrdersByUser(ctx, arg interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListOngoingOrdersByUser", reflect.TypeOf((*MockQuerier)(nil).ListOngoingOrdersByUser), ctx, arg)
+}
+
+// ListOrderCoverObjects mocks base method.
+func (m *MockQuerier) ListOrderCoverObjects(ctx context.Context, dollar_1 []int64) ([]db.ListOrderCoverObjectsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListOrderCoverObjects", ctx, dollar_1)
+	ret0, _ := ret[0].([]db.ListOrderCoverObjectsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListOrderCoverObjects indicates an expected call of ListOrderCoverObjects.
+func (mr *MockQuerierMockRecorder) ListOrderCoverObjects(ctx, dollar_1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListOrderCoverObjects", reflect.TypeOf((*MockQuerier)(nil).ListOrderCoverObjects), ctx, dollar_1)
 }
 
 // ListOrderFulfillmentActions mocks base method.
@@ -1629,10 +1644,10 @@ func (mr *MockQuerierMockRecorder) ListOrderItemsByOrderIDs(ctx, dollar_1 interf
 }
 
 // ListOrderProductCacheTargets mocks base method.
-func (m *MockQuerier) ListOrderProductCacheTargets(ctx context.Context, orderID int64) ([]db.ListOrderProductCacheTargetsRow, error) {
+func (m *MockQuerier) ListOrderProductCacheTargets(ctx context.Context, orderID int64) ([]int64, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListOrderProductCacheTargets", ctx, orderID)
-	ret0, _ := ret[0].([]db.ListOrderProductCacheTargetsRow)
+	ret0, _ := ret[0].([]int64)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -1854,10 +1869,10 @@ func (mr *MockQuerierMockRecorder) ListTopCategories(ctx, arg interface{}) *gomo
 }
 
 // ListUpcomingEvents mocks base method.
-func (m *MockQuerier) ListUpcomingEvents(ctx context.Context, arg db.ListUpcomingEventsParams) ([]db.Event, error) {
+func (m *MockQuerier) ListUpcomingEvents(ctx context.Context, arg db.ListUpcomingEventsParams) ([]db.ScheduledEvent, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListUpcomingEvents", ctx, arg)
-	ret0, _ := ret[0].([]db.Event)
+	ret0, _ := ret[0].([]db.ScheduledEvent)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -2710,10 +2725,10 @@ func (mr *MockQuerierMockRecorder) UpdateCategory(ctx, arg interface{}) *gomock.
 }
 
 // UpdateEvent mocks base method.
-func (m *MockQuerier) UpdateEvent(ctx context.Context, arg db.UpdateEventParams) (db.Event, error) {
+func (m *MockQuerier) UpdateEvent(ctx context.Context, arg db.UpdateEventParams) (db.UpdateEventRow, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "UpdateEvent", ctx, arg)
-	ret0, _ := ret[0].(db.Event)
+	ret0, _ := ret[0].(db.UpdateEventRow)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }

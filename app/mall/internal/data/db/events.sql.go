@@ -22,7 +22,8 @@ INSERT INTO events (
   description
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, name, status, start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at
+RETURNING id, name, event_phase(status, start_at, end_at)::smallint AS status,
+  start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at
 `
 
 type CreateEventParams struct {
@@ -35,7 +36,21 @@ type CreateEventParams struct {
 	Description pgtype.Text
 }
 
-func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (Event, error) {
+type CreateEventRow struct {
+	ID          int64
+	Name        string
+	Status      int16
+	StartAt     pgtype.Timestamptz
+	EndAt       pgtype.Timestamptz
+	CoverImage  []byte
+	MediaAssets []byte
+	Description pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	DeletedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (CreateEventRow, error) {
 	row := q.db.QueryRow(ctx, createEvent,
 		arg.Name,
 		arg.Status,
@@ -45,7 +60,7 @@ func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (Event
 		arg.MediaAssets,
 		arg.Description,
 	)
-	var i Event
+	var i CreateEventRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
@@ -63,15 +78,13 @@ func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (Event
 }
 
 const getEvent = `-- name: GetEvent :one
-SELECT id, name, status, start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at
-FROM events
+SELECT id, name, status, start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at FROM scheduled_events
 WHERE id = $1
-  AND deleted_at IS NULL
 `
 
-func (q *Queries) GetEvent(ctx context.Context, id int64) (Event, error) {
+func (q *Queries) GetEvent(ctx context.Context, id int64) (ScheduledEvent, error) {
 	row := q.db.QueryRow(ctx, getEvent, id)
-	var i Event
+	var i ScheduledEvent
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
@@ -89,9 +102,7 @@ func (q *Queries) GetEvent(ctx context.Context, id int64) (Event, error) {
 }
 
 const listEvents = `-- name: ListEvents :many
-SELECT id, name, status, start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at
-FROM events
-WHERE deleted_at IS NULL
+SELECT id, name, status, start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at FROM scheduled_events
 ORDER BY start_at, id
 LIMIT $1 OFFSET $2
 `
@@ -101,15 +112,15 @@ type ListEventsParams struct {
 	Offset int32
 }
 
-func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]Event, error) {
+func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]ScheduledEvent, error) {
 	rows, err := q.db.Query(ctx, listEvents, arg.Limit, arg.Offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Event
+	var items []ScheduledEvent
 	for rows.Next() {
-		var i Event
+		var i ScheduledEvent
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
@@ -134,10 +145,8 @@ func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]Event
 }
 
 const listEventsByStatus = `-- name: ListEventsByStatus :many
-SELECT id, name, status, start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at
-FROM events
+SELECT id, name, status, start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at FROM scheduled_events
 WHERE status = $1
-  AND deleted_at IS NULL
 ORDER BY start_at, id
 LIMIT $2 OFFSET $3
 `
@@ -148,15 +157,15 @@ type ListEventsByStatusParams struct {
 	Offset int32
 }
 
-func (q *Queries) ListEventsByStatus(ctx context.Context, arg ListEventsByStatusParams) ([]Event, error) {
+func (q *Queries) ListEventsByStatus(ctx context.Context, arg ListEventsByStatusParams) ([]ScheduledEvent, error) {
 	rows, err := q.db.Query(ctx, listEventsByStatus, arg.Status, arg.Limit, arg.Offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Event
+	var items []ScheduledEvent
 	for rows.Next() {
-		var i Event
+		var i ScheduledEvent
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
@@ -181,11 +190,8 @@ func (q *Queries) ListEventsByStatus(ctx context.Context, arg ListEventsByStatus
 }
 
 const listUpcomingEvents = `-- name: ListUpcomingEvents :many
-SELECT id, name, status, start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at
-FROM events
+SELECT id, name, status, start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at FROM scheduled_events
 WHERE status = 0
-  AND start_at > CURRENT_TIMESTAMP
-  AND deleted_at IS NULL
 ORDER BY start_at, id
 LIMIT $1 OFFSET $2
 `
@@ -195,15 +201,15 @@ type ListUpcomingEventsParams struct {
 	Offset int32
 }
 
-func (q *Queries) ListUpcomingEvents(ctx context.Context, arg ListUpcomingEventsParams) ([]Event, error) {
+func (q *Queries) ListUpcomingEvents(ctx context.Context, arg ListUpcomingEventsParams) ([]ScheduledEvent, error) {
 	rows, err := q.db.Query(ctx, listUpcomingEvents, arg.Limit, arg.Offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Event
+	var items []ScheduledEvent
 	for rows.Next() {
-		var i Event
+		var i ScheduledEvent
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
@@ -241,6 +247,7 @@ func (q *Queries) SoftDeleteEvent(ctx context.Context, id int64) error {
 const updateEvent = `-- name: UpdateEvent :one
 UPDATE events
 SET name = $2,
+    status = CASE WHEN (start_at, end_at) IS DISTINCT FROM ($3, $4) THEN 0 ELSE status END,
     start_at = $3,
     end_at = $4,
     cover_image = $5,
@@ -249,7 +256,8 @@ SET name = $2,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
   AND deleted_at IS NULL
-RETURNING id, name, status, start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at
+RETURNING id, name, event_phase(status, start_at, end_at)::smallint AS status,
+  start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at
 `
 
 type UpdateEventParams struct {
@@ -262,7 +270,21 @@ type UpdateEventParams struct {
 	Description pgtype.Text
 }
 
-func (q *Queries) UpdateEvent(ctx context.Context, arg UpdateEventParams) (Event, error) {
+type UpdateEventRow struct {
+	ID          int64
+	Name        string
+	Status      int16
+	StartAt     pgtype.Timestamptz
+	EndAt       pgtype.Timestamptz
+	CoverImage  []byte
+	MediaAssets []byte
+	Description pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	DeletedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) UpdateEvent(ctx context.Context, arg UpdateEventParams) (UpdateEventRow, error) {
 	row := q.db.QueryRow(ctx, updateEvent,
 		arg.ID,
 		arg.Name,
@@ -272,7 +294,7 @@ func (q *Queries) UpdateEvent(ctx context.Context, arg UpdateEventParams) (Event
 		arg.MediaAssets,
 		arg.Description,
 	)
-	var i Event
+	var i UpdateEventRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
@@ -291,10 +313,9 @@ func (q *Queries) UpdateEvent(ctx context.Context, arg UpdateEventParams) (Event
 
 const updateEventStatus = `-- name: UpdateEventStatus :one
 UPDATE events
-SET status = $2,
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = $1
-  AND deleted_at IS NULL
+SET status = $2, updated_at = statement_timestamp()
+WHERE id = $1 AND deleted_at IS NULL
+  AND $2 >= event_phase(0::smallint, start_at, end_at)
 RETURNING id, name, status, start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at
 `
 

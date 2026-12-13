@@ -19,8 +19,9 @@ func TestCachelessWorkerLeavesInvalidationsForCachedPeersIntegration(t *testing.
 	_, err := f.pool.Exec(f.ctx, `DELETE FROM cache_invalidations`)
 	require.NoError(t, err)
 	products := NewProductRepo(f.data, f.tx, log.DefaultLogger)
-	original, err := products.GetProduct(f.ctx, f.productID)
+	original, _, err := products.ListProductPage(f.ctx, 0, f.categoryID, false, 20, 0)
 	require.NoError(t, err)
+	require.Len(t, original, 1)
 
 	_, err = f.pool.Exec(f.ctx, `UPDATE products SET stock=stock-1 WHERE id=$1`, f.productID)
 	require.NoError(t, err)
@@ -29,16 +30,16 @@ func TestCachelessWorkerLeavesInvalidationsForCachedPeersIntegration(t *testing.
 	count, err := NewCacheInvalidationRepo(&databaseOnly, f.tx, log.DefaultLogger).FlushCacheInvalidations(f.ctx, 1000)
 	require.NoError(t, err)
 	require.Zero(t, count)
-	stale, err := products.GetProduct(f.ctx, f.productID)
+	stale, _, err := products.ListProductPage(f.ctx, 0, f.categoryID, false, 20, 0)
 	require.NoError(t, err)
-	require.Equal(t, original.Stock, stale.Stock)
+	require.Equal(t, original[0].Stock, stale[0].Stock)
 
 	count, err = NewCacheInvalidationRepo(f.data, f.tx, log.DefaultLogger).FlushCacheInvalidations(f.ctx, 1000)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	fresh, err := products.GetProduct(f.ctx, f.productID)
+	fresh, _, err := products.ListProductPage(f.ctx, 0, f.categoryID, false, 20, 0)
 	require.NoError(t, err)
-	require.Equal(t, original.Stock-1, fresh.Stock)
+	require.Equal(t, original[0].Stock-1, fresh[0].Stock)
 }
 
 func TestCachelessWorkerPrunesOnlyExpiredInvalidationsInBatchesIntegration(t *testing.T) {
@@ -145,7 +146,7 @@ func TestReviewCacheInvalidationRecoveryIntegration(t *testing.T) {
 	require.NoError(t, err)
 	_, err = products.GetProduct(f.ctx, f.productID)
 	require.NoError(t, err)
-	_, err = products.ListProductsByCategory(f.ctx, 0, f.categoryID, false, 20, 0)
+	_, _, err = products.ListProductPage(f.ctx, 0, f.categoryID, false, 20, 0)
 	require.NoError(t, err)
 	loaders := orderProjectionLoaders(orders, f.userID, f.merchantID)
 	for _, load := range loaders {
@@ -163,7 +164,7 @@ func TestReviewCacheInvalidationRecoveryIntegration(t *testing.T) {
 	failedData := *f.data
 	failedData.rdb = failedRedis
 	require.NoError(t, NewPaymentRepo(&failedData, f.tx, log.DefaultLogger).ApplyPaymentRefund(f.ctx, paymentID, refund.ID))
-	stale, err := orders.ListOngoingOrdersByUser(f.ctx, f.userID, 20, 0)
+	stale, err := loaders["buyer ongoing"](f.ctx)
 	require.NoError(t, err)
 	require.Len(t, stale, 1, "the warmed projection demonstrates the failed Redis write")
 	require.Equal(t, orderID, stale[0].ID)
@@ -186,7 +187,7 @@ func TestReviewCacheInvalidationRecoveryIntegration(t *testing.T) {
 	count, err = recovery.FlushCacheInvalidations(f.ctx, 1000)
 	require.NoError(t, err)
 	require.Equal(t, pending, count)
-	page, err := orders.ListOngoingOrdersByUser(f.ctx, f.userID, 20, 0)
+	page, err := loaders["buyer ongoing"](f.ctx)
 	require.NoError(t, err)
 	require.Empty(t, page)
 	for name, load := range loaders {
@@ -202,7 +203,7 @@ func TestReviewCacheInvalidationRecoveryIntegration(t *testing.T) {
 	product, err := products.GetProduct(f.ctx, f.productID)
 	require.NoError(t, err)
 	require.EqualValues(t, 100, product.Stock)
-	category, err := products.ListProductsByCategory(f.ctx, 0, f.categoryID, false, 20, 0)
+	category, _, err := products.ListProductPage(f.ctx, 0, f.categoryID, false, 20, 0)
 	require.NoError(t, err)
 	require.EqualValues(t, 100, category[0].Stock)
 	payment, err = payments.GetPayment(f.ctx, paymentID)

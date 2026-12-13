@@ -18,7 +18,7 @@ func TestProductDetailVisibilityIntegration(t *testing.T) {
 	merchant := biz.Actor{ID: f.merchantID, Role: biz.RoleMerchant}
 	admin := biz.Actor{ID: f.userID, Role: biz.RoleAdmin}
 
-	// Seed the old cached representation, then simulate a status change whose
+	// Read the initial representation, then simulate a status change whose
 	// invalidation has not reached Redis. The detail must not leak it.
 	cached, err := repo.GetProduct(f.ctx, f.productID)
 	require.NoError(t, err)
@@ -30,7 +30,7 @@ func TestProductDetailVisibilityIntegration(t *testing.T) {
 	require.NoError(t, err)
 	cached, err = repo.GetProduct(f.ctx, f.productID)
 	require.NoError(t, err)
-	require.Equal(t, int16(biz.ProductOnShelf), cached.Status)
+	require.Equal(t, int16(biz.ProductOffShelf), cached.Status)
 
 	for _, actor := range []biz.Actor{user, {ID: f.userID, Role: biz.RoleMerchant}, {ID: f.merchantID, Role: biz.RoleUser}} {
 		visible, err = products.GetProduct(f.ctx, actor, f.productID)

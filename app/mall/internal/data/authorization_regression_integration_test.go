@@ -195,7 +195,7 @@ func TestMerchantRetainsPurchaseAccessAfterPromotionIntegration(t *testing.T) {
 	users := NewUserRepo(f.data, log.DefaultLogger)
 	require.NoError(t, users.UpdateUserRole(f.ctx, f.userID, biz.RoleMerchant))
 	repo := NewOrderRepoWithJobs(f.data, f.tx, nil, integrationAuthConfig(), log.DefaultLogger)
-	uc := biz.NewConfiguredOrderUsecase(repo, nil, biz.OrderPolicy{}, integrationAuthConfig(), log.DefaultLogger)
+	uc := biz.NewConfiguredOrderUsecase(repo, nil, biz.OrderPolicy{}, integrationAuthConfig(), nil, biz.MediaPolicy{}, log.DefaultLogger)
 	buyer := biz.Actor{ID: f.userID, Role: biz.RoleMerchant}
 	order, err := uc.GetOrder(f.ctx, orderID, buyer)
 	require.NoError(t, err)
