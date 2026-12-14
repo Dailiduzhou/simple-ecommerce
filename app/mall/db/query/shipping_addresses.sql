@@ -14,12 +14,6 @@ INSERT INTO shipping_addresses (
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 RETURNING *;
 
--- name: GetShippingAddress :one
-SELECT *
-FROM shipping_addresses
-WHERE id = $1
-  AND user_id = $2;
-
 -- name: GetShippingAddressForUpdate :one
 -- Always lock the user first, then the address, like default creation/deletion.
 SELECT *
@@ -41,13 +35,6 @@ SELECT COUNT(*) FROM shipping_addresses WHERE user_id = $1;
 -- name: GetShippingAddressForSnapshot :one
 -- Prevent update/delete until the order has copied this exact address row.
 SELECT * FROM shipping_addresses WHERE id=$1 AND user_id=$2 FOR SHARE;
-
--- name: GetDefaultShippingAddress :one
-SELECT *
-FROM shipping_addresses
-WHERE user_id = $1
-  AND is_default = TRUE
-LIMIT 1;
 
 -- name: UpdateShippingAddress :one
 UPDATE shipping_addresses

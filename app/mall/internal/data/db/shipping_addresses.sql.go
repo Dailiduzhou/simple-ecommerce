@@ -113,68 +113,6 @@ func (q *Queries) DeleteShippingAddress(ctx context.Context, arg DeleteShippingA
 	return err
 }
 
-const getDefaultShippingAddress = `-- name: GetDefaultShippingAddress :one
-SELECT id, user_id, receiver_name, receiver_phone_hash, receiver_phone_encrypt, province, city, district, detail_address, address_tag, is_default, created_at, updated_at
-FROM shipping_addresses
-WHERE user_id = $1
-  AND is_default = TRUE
-LIMIT 1
-`
-
-func (q *Queries) GetDefaultShippingAddress(ctx context.Context, userID int64) (ShippingAddress, error) {
-	row := q.db.QueryRow(ctx, getDefaultShippingAddress, userID)
-	var i ShippingAddress
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.ReceiverName,
-		&i.ReceiverPhoneHash,
-		&i.ReceiverPhoneEncrypt,
-		&i.Province,
-		&i.City,
-		&i.District,
-		&i.DetailAddress,
-		&i.AddressTag,
-		&i.IsDefault,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const getShippingAddress = `-- name: GetShippingAddress :one
-SELECT id, user_id, receiver_name, receiver_phone_hash, receiver_phone_encrypt, province, city, district, detail_address, address_tag, is_default, created_at, updated_at
-FROM shipping_addresses
-WHERE id = $1
-  AND user_id = $2
-`
-
-type GetShippingAddressParams struct {
-	ID     int64
-	UserID int64
-}
-
-func (q *Queries) GetShippingAddress(ctx context.Context, arg GetShippingAddressParams) (ShippingAddress, error) {
-	row := q.db.QueryRow(ctx, getShippingAddress, arg.ID, arg.UserID)
-	var i ShippingAddress
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.ReceiverName,
-		&i.ReceiverPhoneHash,
-		&i.ReceiverPhoneEncrypt,
-		&i.Province,
-		&i.City,
-		&i.District,
-		&i.DetailAddress,
-		&i.AddressTag,
-		&i.IsDefault,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const getShippingAddressForSnapshot = `-- name: GetShippingAddressForSnapshot :one
 SELECT id, user_id, receiver_name, receiver_phone_hash, receiver_phone_encrypt, province, city, district, detail_address, address_tag, is_default, created_at, updated_at FROM shipping_addresses WHERE id=$1 AND user_id=$2 FOR SHARE
 `

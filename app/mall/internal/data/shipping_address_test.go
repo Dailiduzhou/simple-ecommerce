@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	mallv1 "github.com/Dailiduzhou/simple-ecommerce/api/mall/v1"
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/biz"
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/data/db"
 	mockdb "github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/data/db/mock"
@@ -27,50 +26,19 @@ func (t testTxManager) InTxSnapshot(ctx context.Context, fn func(context.Context
 	return t.InTx(ctx, fn)
 }
 
-func TestShippingAddressCacheCannotCrossOwners(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	q := mockdb.NewMockQuerier(ctrl)
-	redisServer := miniredis.RunT(t)
-	d := newTestData(t, q, redisServer)
-	repo := NewShippingAddressRepo(d, testTxManager{q: q}, log.DefaultLogger)
-	repo.setCache(context.Background(), versionedKeyForTest(t, d, redisKey(shippingAddressCacheKey(2, 9), "g", 0)), &biz.ShippingAddress{ID: 9, UserID: 1})
-	address, err := repo.GetShippingAddress(context.Background(), 9, 2)
-	require.True(t, mallv1.IsShippingAddressNotFound(err))
-	require.Nil(t, address)
-}
-
-func TestShippingAddressNotFoundReturnsExplicitErrorNotTypedNil(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	q := mockdb.NewMockQuerier(ctrl)
-	redisServer := miniredis.RunT(t)
-	q.EXPECT().GetShippingAddress(gomock.Any(), db.GetShippingAddressParams{ID: 9, UserID: 2}).Return(db.ShippingAddress{}, pgx.ErrNoRows)
-	d := newTestData(t, q, redisServer)
-	repo := NewShippingAddressRepo(d, testTxManager{q: q}, log.DefaultLogger)
-	address, err := repo.GetShippingAddress(context.Background(), 9, 2)
-	require.True(t, mallv1.IsShippingAddressNotFound(err))
-	require.Nil(t, address)
-}
-
-func TestSetDefaultShippingAddressIsAtomicAndInvalidatesBothDetails(t *testing.T) {
+func TestSetDefaultShippingAddressIsAtomicAndInvalidatesList(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	q := mockdb.NewMockQuerier(ctrl)
 	redisServer := miniredis.RunT(t)
 	gomock.InOrder(
 		q.EXPECT().LockUserForAddress(gomock.Any(), int64(2)).Return(int64(2), nil),
 		q.EXPECT().GetShippingAddressForUpdate(gomock.Any(), db.GetShippingAddressForUpdateParams{ID: 9, UserID: 2}).Return(db.ShippingAddress{ID: 9, UserID: 2}, nil),
-		q.EXPECT().GetDefaultShippingAddress(gomock.Any(), int64(2)).Return(db.ShippingAddress{ID: 8, UserID: 2, IsDefault: true}, nil),
 		q.EXPECT().ClearDefaultShippingAddress(gomock.Any(), int64(2)).Return(nil),
 		q.EXPECT().SetDefaultShippingAddress(gomock.Any(), db.SetDefaultShippingAddressParams{ID: 9, UserID: 2}).Return(int64(1), nil),
 	)
 	d := newTestData(t, q, redisServer)
 	repo := NewShippingAddressRepo(d, testTxManager{q: q}, log.DefaultLogger)
-	repo.setCache(context.Background(), versionedKeyForTest(t, d, redisKey(shippingAddressCacheKey(2, 8), "g", 0)), &biz.ShippingAddress{ID: 8, UserID: 2})
-	repo.setCache(context.Background(), versionedKeyForTest(t, d, redisKey(shippingAddressCacheKey(2, 9), "g", 0)), &biz.ShippingAddress{ID: 9, UserID: 2})
 	require.NoError(t, repo.SetDefaultShippingAddress(context.Background(), 9, 2))
-	// Both details and the list moved to a new generation, so the previously
-	// cached values can no longer be served.
-	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey(shippingAddressGenerationKey(2, 8))).Val())
-	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey(shippingAddressGenerationKey(2, 9))).Val())
 	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey(shippingAddressListGenerationKey(2))).Val())
 }
 
@@ -91,16 +59,13 @@ func TestSetDefaultShippingAddressZeroRowsReturnsErrorWithoutInvalidation(t *tes
 	gomock.InOrder(
 		q.EXPECT().LockUserForAddress(gomock.Any(), int64(2)).Return(int64(2), nil),
 		q.EXPECT().GetShippingAddressForUpdate(gomock.Any(), db.GetShippingAddressForUpdateParams{ID: 9, UserID: 2}).Return(db.ShippingAddress{ID: 9, UserID: 2}, nil),
-		q.EXPECT().GetDefaultShippingAddress(gomock.Any(), int64(2)).Return(db.ShippingAddress{ID: 8, UserID: 2, IsDefault: true}, nil),
 		q.EXPECT().ClearDefaultShippingAddress(gomock.Any(), int64(2)).Return(nil),
 		q.EXPECT().SetDefaultShippingAddress(gomock.Any(), db.SetDefaultShippingAddressParams{ID: 9, UserID: 2}).Return(int64(0), nil),
 	)
 	d := newTestData(t, q, miniredis.RunT(t))
 	repo := NewShippingAddressRepo(d, testTxManager{q: q}, log.DefaultLogger)
 	require.ErrorIs(t, repo.SetDefaultShippingAddress(context.Background(), 9, 2), biz.ErrShippingAddressNotFound)
-	for _, key := range []string{shippingAddressGenerationKey(2, 8), shippingAddressGenerationKey(2, 9), shippingAddressListGenerationKey(2)} {
-		require.Zero(t, d.rdb.Exists(context.Background(), cacheGenerationStorageKey(key)).Val(), "failed writes must not invalidate %s", key)
-	}
+	require.Zero(t, d.rdb.Exists(context.Background(), cacheGenerationStorageKey(shippingAddressListGenerationKey(2))).Val())
 }
 
 func TestCreateShippingAddressLocksUserBeforeCounting(t *testing.T) {
@@ -155,6 +120,5 @@ func TestDeleteShippingAddressLocksUserBeforeAddress(t *testing.T) {
 	d := newTestData(t, q, miniredis.RunT(t))
 	repo := NewShippingAddressRepo(d, testTxManager{q: q}, log.DefaultLogger)
 	require.NoError(t, repo.DeleteShippingAddress(context.Background(), 9, 2))
-	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey(shippingAddressGenerationKey(2, 9))).Val())
 	require.Equal(t, "1", d.rdb.Get(context.Background(), cacheGenerationStorageKey(shippingAddressListGenerationKey(2))).Val())
 }

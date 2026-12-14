@@ -236,7 +236,8 @@ func TestSetDefaultAddressZeroRowsRollsBackClearIntegration(t *testing.T) {
 	tx := addressMutationTx{f.tx, addressMutationQuerier{zeroRows: true}}
 	repo = NewShippingAddressRepo(f.data, tx, log.DefaultLogger)
 	require.ErrorIs(t, repo.SetDefaultShippingAddress(f.ctx, f.addressID, f.userID), biz.ErrShippingAddressNotFound)
-	stored, err := f.data.DB(f.ctx).GetDefaultShippingAddress(f.ctx, f.userID)
+	var storedID int64
+	err = f.pool.QueryRow(f.ctx, "SELECT id FROM shipping_addresses WHERE user_id=$1 AND is_default", f.userID).Scan(&storedID)
 	require.NoError(t, err)
-	require.Equal(t, oldDefault.ID, stored.ID, "the clear must be rolled back when no target was updated")
+	require.Equal(t, oldDefault.ID, storedID, "the clear must be rolled back when no target was updated")
 }

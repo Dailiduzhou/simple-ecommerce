@@ -14,6 +14,7 @@ import (
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/golang/mock/gomock"
 	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -27,7 +28,7 @@ func versionedKeyForTest(t *testing.T, d *Data, key string) string {
 }
 
 func TestDetailNegativeCachesExpire(t *testing.T) {
-	for _, entity := range []string{"user", "category", "shipping_addr"} {
+	for _, entity := range []string{"user", "category"} {
 		t.Run(entity, func(t *testing.T) {
 			q := mockdb.NewMockQuerier(gomock.NewController(t))
 			mr := miniredis.RunT(t)
@@ -50,15 +51,6 @@ func TestDetailNegativeCachesExpire(t *testing.T) {
 				read = func() {
 					value, err := r.GetCategory(ctx, 42)
 					require.NoError(t, err)
-					require.Nil(t, value)
-				}
-			case "shipping_addr":
-				key = redisKey("shipping_addr", "user", 7, 42, "g", 0)
-				q.EXPECT().GetShippingAddress(gomock.Any(), db.GetShippingAddressParams{ID: 42, UserID: 7}).Return(db.ShippingAddress{}, pgx.ErrNoRows).Times(2)
-				r := NewShippingAddressRepo(d, nil, log.DefaultLogger)
-				read = func() {
-					value, err := r.GetShippingAddress(ctx, 42, 7)
-					require.ErrorIs(t, err, biz.ErrShippingAddressNotFound)
 					require.Nil(t, value)
 				}
 			}
@@ -426,29 +418,30 @@ func TestShippingAddressSingleflightSeparatesOwners(t *testing.T) {
 		close(release)
 		<-oldDone
 	}()
-	q.EXPECT().GetShippingAddress(gomock.Any(), db.GetShippingAddressParams{ID: 42, UserID: 1}).DoAndReturn(func(context.Context, db.GetShippingAddressParams) (db.ShippingAddress, error) {
+	q.EXPECT().ListShippingAddressesByUser(gomock.Any(), db.ListShippingAddressesByUserParams{UserID: 1, Limit: 10}).DoAndReturn(func(context.Context, db.ListShippingAddressesByUserParams) ([]db.ShippingAddress, error) {
 		close(started)
 		<-release
-		return db.ShippingAddress{ID: 42, UserID: 1}, nil
+		return []db.ShippingAddress{{ID: 42, UserID: 1}}, nil
 	})
-	q.EXPECT().GetShippingAddress(gomock.Any(), db.GetShippingAddressParams{ID: 42, UserID: 2}).Return(db.ShippingAddress{}, pgx.ErrNoRows)
+	q.EXPECT().ListShippingAddressesByUser(gomock.Any(), db.ListShippingAddressesByUserParams{UserID: 2, Limit: 10}).Return([]db.ShippingAddress{}, nil)
 	go func() {
 		defer close(oldDone)
-		_, _ = r.GetShippingAddress(context.Background(), 42, 1)
+		_, _ = r.ListShippingAddressesByUser(context.Background(), 1, 10, 0)
 	}()
 	select {
 	case <-started:
 	case <-time.After(3 * time.Second):
 		t.Fatal("owner load did not start")
 	}
-	finished := make(chan error, 1)
+	finished := make(chan []biz.ShippingAddress, 1)
 	go func() {
-		_, err := r.GetShippingAddress(context.Background(), 42, 2)
-		finished <- err
+		rows, err := r.ListShippingAddressesByUser(context.Background(), 2, 10, 0)
+		assert.NoError(t, err)
+		finished <- rows
 	}()
 	select {
-	case err := <-finished:
-		require.ErrorIs(t, err, biz.ErrShippingAddressNotFound)
+	case rows := <-finished:
+		require.Empty(t, rows)
 	case <-time.After(3 * time.Second):
 		t.Fatal("different owners shared a singleflight")
 	}

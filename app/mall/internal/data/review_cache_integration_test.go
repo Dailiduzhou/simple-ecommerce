@@ -88,21 +88,14 @@ func TestShippingAddressOutboxRecoversDefaultSwitchAndDeleteIntegration(t *testi
 	_, err = f.pool.Exec(f.ctx, `DELETE FROM cache_invalidations`)
 	require.NoError(t, err)
 
-	readDefault := func(id int64) bool {
-		t.Helper()
-		address, err := addresses.GetShippingAddress(f.ctx, id, f.userID)
-		require.NoError(t, err)
-		return address.IsDefault
-	}
 	list := func() []biz.ShippingAddress {
 		t.Helper()
 		rows, err := addresses.ListShippingAddressesByUser(f.ctx, f.userID, 20, 0)
 		require.NoError(t, err)
 		return rows
 	}
-	require.True(t, readDefault(f.addressID))
-	require.False(t, readDefault(second.ID))
 	require.Len(t, list(), 2)
+	require.Equal(t, f.addressID, list()[0].ID)
 	failedRedis := redis.NewClient(&redis.Options{Addr: f.rdb.Options().Addr, DB: 15})
 	require.NoError(t, failedRedis.Close())
 	failedData := *f.data
@@ -111,24 +104,20 @@ func TestShippingAddressOutboxRecoversDefaultSwitchAndDeleteIntegration(t *testi
 	recovery := NewCacheInvalidationRepo(f.data, f.tx, log.DefaultLogger)
 
 	require.NoError(t, failedAddresses.SetDefaultShippingAddress(f.ctx, second.ID, f.userID))
-	require.True(t, readDefault(f.addressID), "failed fast path leaves the old cache entry")
-	require.False(t, readDefault(second.ID))
+	require.Equal(t, f.addressID, list()[0].ID, "failed fast path leaves the old cache entry")
 	count, err := recovery.FlushCacheInvalidations(f.ctx, 1000)
 	require.NoError(t, err)
 	require.Equal(t, 2, count, "both changed address rows have durable invalidations")
-	require.False(t, readDefault(f.addressID))
-	require.True(t, readDefault(second.ID))
 	rows := list()
 	require.Len(t, rows, 2)
 	require.Equal(t, second.ID, rows[0].ID, "the recovered list shows the new default first")
 
 	require.NoError(t, failedAddresses.DeleteShippingAddress(f.ctx, second.ID, f.userID))
-	require.True(t, readDefault(second.ID), "the cached copy still exists before recovery")
+	require.Len(t, list(), 2)
 	count, err = recovery.FlushCacheInvalidations(f.ctx, 1000)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	_, err = addresses.GetShippingAddress(f.ctx, second.ID, f.userID)
-	require.ErrorIs(t, err, biz.ErrShippingAddressNotFound)
+
 	rows = list()
 	require.Len(t, rows, 1)
 	require.Equal(t, f.addressID, rows[0].ID)

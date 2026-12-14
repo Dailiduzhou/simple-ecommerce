@@ -836,21 +836,6 @@ func (mr *MockQuerierMockRecorder) GetDatabaseTime(ctx interface{}) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDatabaseTime", reflect.TypeOf((*MockQuerier)(nil).GetDatabaseTime), ctx)
 }
 
-// GetDefaultShippingAddress mocks base method.
-func (m *MockQuerier) GetDefaultShippingAddress(ctx context.Context, userID int64) (db.ShippingAddress, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetDefaultShippingAddress", ctx, userID)
-	ret0, _ := ret[0].(db.ShippingAddress)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetDefaultShippingAddress indicates an expected call of GetDefaultShippingAddress.
-func (mr *MockQuerierMockRecorder) GetDefaultShippingAddress(ctx, userID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDefaultShippingAddress", reflect.TypeOf((*MockQuerier)(nil).GetDefaultShippingAddress), ctx, userID)
-}
-
 // GetEvent mocks base method.
 func (m *MockQuerier) GetEvent(ctx context.Context, id int64) (db.ScheduledEvent, error) {
 	m.ctrl.T.Helper()
@@ -1284,21 +1269,6 @@ func (m *MockQuerier) GetRestorableProductStock(ctx context.Context, productID i
 func (mr *MockQuerierMockRecorder) GetRestorableProductStock(ctx, productID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetRestorableProductStock", reflect.TypeOf((*MockQuerier)(nil).GetRestorableProductStock), ctx, productID)
-}
-
-// GetShippingAddress mocks base method.
-func (m *MockQuerier) GetShippingAddress(ctx context.Context, arg db.GetShippingAddressParams) (db.ShippingAddress, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetShippingAddress", ctx, arg)
-	ret0, _ := ret[0].(db.ShippingAddress)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetShippingAddress indicates an expected call of GetShippingAddress.
-func (mr *MockQuerierMockRecorder) GetShippingAddress(ctx, arg interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetShippingAddress", reflect.TypeOf((*MockQuerier)(nil).GetShippingAddress), ctx, arg)
 }
 
 // GetShippingAddressForSnapshot mocks base method.

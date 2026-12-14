@@ -63,7 +63,6 @@ type ShippingAddress struct {
 // share them across requests. Copy before modifying a returned address or list.
 type ShippingAddressRepo interface {
 	CreateShippingAddress(ctx context.Context, userID int64, receiverName string, receiverPhoneHash string, receiverPhoneEncrypt string, province string, city string, district string, detailAddress string, addressTag string, isDefault bool) (*ShippingAddress, error)
-	GetShippingAddress(ctx context.Context, id int64, userID int64) (*ShippingAddress, error)
 	ListShippingAddressesByUser(ctx context.Context, userID int64, limit, offset int32) ([]ShippingAddress, error)
 	UpdateShippingAddress(ctx context.Context, id int64, userID int64, receiverName string, receiverPhoneHash string, receiverPhoneEncrypt string, province string, city string, district string, detailAddress string, addressTag string) (*ShippingAddress, error)
 	SetDefaultShippingAddress(ctx context.Context, id int64, userID int64) error
@@ -72,7 +71,6 @@ type ShippingAddressRepo interface {
 
 type ShippingAddressUsecase interface {
 	CreateShippingAddress(ctx context.Context, userID int64, receiverName, receiverPhone, province, city, district, detailAddress, addressTag string, isDefault bool) (*ShippingAddress, error)
-	GetShippingAddress(ctx context.Context, id int64, userID int64) (*ShippingAddress, error)
 	ListShippingAddressesByUser(ctx context.Context, userID int64, page, pageSize int32) ([]ShippingAddress, error)
 	UpdateShippingAddress(ctx context.Context, id int64, userID int64, receiverName, receiverPhone, province, city, district, detailAddress, addressTag string) (*ShippingAddress, error)
 	SetDefaultShippingAddress(ctx context.Context, id int64, userID int64) error
@@ -406,19 +404,6 @@ func (uc *shippingAddressUsecase) CreateShippingAddress(ctx context.Context, use
 	}
 	sa.ReceiverPhone = receiverPhone
 	return sa, nil
-}
-
-func (uc *shippingAddressUsecase) GetShippingAddress(ctx context.Context, id int64, userID int64) (*ShippingAddress, error) {
-	sa, err := uc.addressRepo.GetShippingAddress(ctx, id, userID)
-	if err != nil {
-		return nil, err
-	}
-	if sa == nil {
-		return nil, nil
-	}
-	address := *sa
-	uc.decryptPhone(&address)
-	return &address, nil
 }
 
 func (uc *shippingAddressUsecase) ListShippingAddressesByUser(ctx context.Context, userID int64, page, pageSize int32) ([]ShippingAddress, error) {

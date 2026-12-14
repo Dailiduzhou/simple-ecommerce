@@ -76,7 +76,6 @@ type Querier interface {
 	GetComment(ctx context.Context, arg GetCommentParams) (PostComment, error)
 	// Unlike CURRENT_TIMESTAMP, this also advances while a transaction waits for locks.
 	GetDatabaseTime(ctx context.Context) (pgtype.Timestamptz, error)
-	GetDefaultShippingAddress(ctx context.Context, userID int64) (ShippingAddress, error)
 	GetEvent(ctx context.Context, id int64) (ScheduledEvent, error)
 	GetLatestPaymentByOrder(ctx context.Context, orderID int64) (Payment, error)
 	GetMediaAsset(ctx context.Context, id int64) (MediaAsset, error)
@@ -121,7 +120,6 @@ type Querier interface {
 	// Only these states can still return stock; shipped/completed orders cannot be
 	// cancelled/refunded, and duplicate/late payment refunds do not restore stock.
 	GetRestorableProductStock(ctx context.Context, productID int64) (int64, error)
-	GetShippingAddress(ctx context.Context, arg GetShippingAddressParams) (ShippingAddress, error)
 	// Prevent update/delete until the order has copied this exact address row.
 	GetShippingAddressForSnapshot(ctx context.Context, arg GetShippingAddressForSnapshotParams) (ShippingAddress, error)
 	// Always lock the user first, then the address, like default creation/deletion.

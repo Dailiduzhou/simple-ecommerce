@@ -233,28 +233,12 @@ func toBizShippingAddress(sa db.ShippingAddress) biz.ShippingAddress {
 	}
 }
 
-func (r *ShippingAddressRepo) getCache(ctx context.Context, key string) (*biz.ShippingAddress, error) {
-	return readJSONCache[*biz.ShippingAddress](ctx, r.data, key)
-}
-
 func (r *ShippingAddressRepo) getListCache(ctx context.Context, key string) ([]biz.ShippingAddress, error) {
 	return readJSONCache[[]biz.ShippingAddress](ctx, r.data, key)
 }
 
-func (r *ShippingAddressRepo) setCache(ctx context.Context, key string, value *biz.ShippingAddress) {
-	writeJSONCache(ctx, r.data, r.log, key, value, cacheTTL())
-}
-
 func (r *ShippingAddressRepo) setListCache(ctx context.Context, key string, value []biz.ShippingAddress) {
 	writeJSONCache(ctx, r.data, r.log, key, value, cacheTTL())
-}
-
-func (r *ShippingAddressRepo) deleteCache(ctx context.Context, key string) {
-	deleteJSONCache(ctx, r.data, r.log, key)
-}
-
-func shippingAddressGenerationKey(userID, addressID int64) string {
-	return redisKey("shipping_addr", "user", userID, addressID, "gen")
 }
 
 func shippingAddressListGenerationKey(userID int64) string {
@@ -265,7 +249,6 @@ func (r *ShippingAddressRepo) CreateShippingAddress(ctx context.Context, userID 
 	isValid := addressTag != ""
 
 	var sd db.ShippingAddress
-	var oldDefaultID int64
 	err := r.tx.InTx(ctx, func(ctx context.Context) error {
 		q := querierFromContext(ctx, nil)
 		// The user row serializes the per-user count check with concurrent
@@ -281,11 +264,6 @@ func (r *ShippingAddressRepo) CreateShippingAddress(ctx context.Context, userID 
 			return biz.ErrShippingAddressLimit
 		}
 		if isDefault {
-			if old, err := q.GetDefaultShippingAddress(ctx, userID); err == nil {
-				oldDefaultID = old.ID
-			} else if !stderrors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
 			if err := q.ClearDefaultShippingAddress(ctx, userID); err != nil {
 				return err
 			}
@@ -298,11 +276,7 @@ func (r *ShippingAddressRepo) CreateShippingAddress(ctx context.Context, userID 
 		return nil, err
 	}
 	result := toBizShippingAddress(sd)
-	bumpCacheGeneration(ctx, r.data.rdb, r.log, shippingAddressGenerationKey(userID, result.ID))
 	bumpCacheGeneration(ctx, r.data.rdb, r.log, shippingAddressListGenerationKey(userID))
-	if oldDefaultID > 0 {
-		bumpCacheGeneration(ctx, r.data.rdb, r.log, shippingAddressGenerationKey(userID, oldDefaultID))
-	}
 	return &result, nil
 }
 
@@ -323,32 +297,6 @@ func (r *ShippingAddressRepo) ListShippingAddressesByUser(ctx context.Context, u
 		}
 		return addresses, nil
 	})
-}
-
-func (r *ShippingAddressRepo) GetShippingAddress(ctx context.Context, id int64, userID int64) (*biz.ShippingAddress, error) {
-	key := generatedEntityCacheKey(ctx, r.data, r.log, shippingAddressGenerationKey(userID, id), shippingAddressCacheKey(userID, id))
-	address, err := cacheAside(ctx, r.data, r.log, key, r.getCache, r.setCache, func() (*biz.ShippingAddress, error) {
-		row, err := r.data.DB(ctx).GetShippingAddress(ctx, db.GetShippingAddressParams{ID: id, UserID: userID})
-		if stderrors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		value := toBizShippingAddress(row)
-		return &value, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if address == nil {
-		return nil, biz.ErrShippingAddressNotFound
-	}
-	if address.UserID != userID || address.ID != id {
-		r.deleteCache(ctx, key)
-		return nil, biz.ErrShippingAddressNotFound
-	}
-	return address, nil
 }
 
 func (r *ShippingAddressRepo) UpdateShippingAddress(ctx context.Context, id int64, userID int64, receiverName string, receiverPhoneHash string, receiverPhoneEncrypt string, province string, city string, district string, detailAddress string, addressTag string) (*biz.ShippingAddress, error) {
@@ -373,13 +321,11 @@ func (r *ShippingAddressRepo) UpdateShippingAddress(ctx context.Context, id int6
 		return nil, err
 	}
 	result := toBizShippingAddress(sa)
-	bumpCacheGeneration(ctx, r.data.rdb, r.log, shippingAddressGenerationKey(userID, id))
 	bumpCacheGeneration(ctx, r.data.rdb, r.log, shippingAddressListGenerationKey(userID))
 	return &result, nil
 }
 
 func (r *ShippingAddressRepo) SetDefaultShippingAddress(ctx context.Context, id int64, userID int64) error {
-	var oldDefaultID int64
 	err := r.tx.InTx(ctx, func(ctx context.Context) error {
 		q := querierFromContext(ctx, nil)
 		if _, err := q.LockUserForAddress(ctx, userID); err != nil {
@@ -389,11 +335,6 @@ func (r *ShippingAddressRepo) SetDefaultShippingAddress(ctx context.Context, id 
 			if stderrors.Is(err, pgx.ErrNoRows) {
 				return biz.ErrShippingAddressNotFound
 			}
-			return err
-		}
-		if old, err := q.GetDefaultShippingAddress(ctx, userID); err == nil {
-			oldDefaultID = old.ID
-		} else if !stderrors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		if err := q.ClearDefaultShippingAddress(ctx, userID); err != nil {
@@ -411,10 +352,6 @@ func (r *ShippingAddressRepo) SetDefaultShippingAddress(ctx context.Context, id 
 	})
 	if err != nil {
 		return err
-	}
-	bumpCacheGeneration(ctx, r.data.rdb, r.log, shippingAddressGenerationKey(userID, id))
-	if oldDefaultID > 0 {
-		bumpCacheGeneration(ctx, r.data.rdb, r.log, shippingAddressGenerationKey(userID, oldDefaultID))
 	}
 	bumpCacheGeneration(ctx, r.data.rdb, r.log, shippingAddressListGenerationKey(userID))
 	return nil
@@ -434,11 +371,6 @@ func (r *ShippingAddressRepo) DeleteShippingAddress(ctx context.Context, id int6
 	if err != nil {
 		return err
 	}
-	bumpCacheGeneration(ctx, r.data.rdb, r.log, shippingAddressGenerationKey(userID, id))
 	bumpCacheGeneration(ctx, r.data.rdb, r.log, shippingAddressListGenerationKey(userID))
 	return nil
-}
-
-func shippingAddressCacheKey(userID, addressID int64) string {
-	return redisKey("shipping_addr", "user", userID, addressID)
 }

@@ -595,13 +595,9 @@ BEGIN
                        'payment:order:' || current_row.order_id || ':gen',
                        'payment:out_trade_no:' || current_row.out_trade_no || ':gen'];
     WHEN 'shipping_addresses' THEN
-      targets := ARRAY['shipping_addr:user:' || current_row.user_id || ':' || current_row.id || ':gen',
-                       'shipping_addr:user:' || current_row.user_id || ':list:gen'];
-      IF TG_OP = 'UPDATE' AND (OLD.user_id, OLD.id) <> (NEW.user_id, NEW.id) THEN
-        targets := array_append(targets, 'shipping_addr:user:' || OLD.user_id || ':' || OLD.id || ':gen');
-        IF OLD.user_id <> NEW.user_id THEN
-          targets := array_append(targets, 'shipping_addr:user:' || OLD.user_id || ':list:gen');
-        END IF;
+      targets := ARRAY['shipping_addr:user:' || current_row.user_id || ':list:gen'];
+      IF TG_OP = 'UPDATE' AND OLD.user_id <> NEW.user_id THEN
+        targets := array_append(targets, 'shipping_addr:user:' || OLD.user_id || ':list:gen');
       END IF;
     ELSE RAISE EXCEPTION 'unsupported projection source: %', TG_TABLE_NAME;
   END CASE;
@@ -615,6 +611,5 @@ CREATE TRIGGER orders_projection_changed AFTER INSERT OR UPDATE OR DELETE ON ord
   FOR EACH ROW EXECUTE FUNCTION enqueue_projection_invalidation();
 CREATE TRIGGER payments_projection_changed AFTER INSERT OR UPDATE OR DELETE ON payments
   FOR EACH ROW EXECUTE FUNCTION enqueue_projection_invalidation();
--- A default switch updates both rows, so both detail keys are enqueued.
 CREATE TRIGGER shipping_addresses_projection_changed AFTER INSERT OR UPDATE OR DELETE ON shipping_addresses
   FOR EACH ROW EXECUTE FUNCTION enqueue_projection_invalidation();
