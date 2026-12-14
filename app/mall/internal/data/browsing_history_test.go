@@ -49,7 +49,7 @@ func TestBrowsingHistoryListMapsEffectivePrice(t *testing.T) {
 	viewedAt := pgtype.Timestamptz{Time: time.Now(), Valid: true}
 	rows := []db.ListBrowsingHistoryRow{
 		{ProductID: 7, LastViewedAt: viewedAt, Name: "p7", PriceMinor: 1234, Discount: decimal.NewFromFloat(0.85), Available: true},
-		{ProductID: 8, LastViewedAt: viewedAt, Name: "p8", PriceMinor: 1234, Discount: decimal.NewFromInt(1), Available: false},
+		{ProductID: 8, LastViewedAt: viewedAt, Name: "private edit", CoverImage: []byte("[{}]"), PriceMinor: 1234, Discount: decimal.NewFromInt(1), Available: false},
 	}
 	q.EXPECT().ListBrowsingHistory(gomock.Any(), gomock.Any()).Return(rows, nil)
 	d := newTestData(t, q, redisServer)
@@ -62,7 +62,10 @@ func TestBrowsingHistoryListMapsEffectivePrice(t *testing.T) {
 	// like the product endpoints (1234 * 0.85 rounds to 1049).
 	require.Equal(t, int64(1049), items[0].EffectivePriceMinor)
 	require.Equal(t, int64(1234), items[0].PriceMinor)
-	// Unavailable products keep hiding prices, both list and effective.
+	require.EqualValues(t, 8, items[1].ProductID)
+	require.Equal(t, viewedAt.Time, items[1].LastViewedAt)
+	require.Empty(t, items[1].Name)
+	require.JSONEq(t, "[]", items[1].CoverImageJSON)
 	require.Equal(t, int64(0), items[1].PriceMinor)
 	require.Equal(t, int64(0), items[1].EffectivePriceMinor)
 }

@@ -65,14 +65,16 @@ func (r *BrowsingHistoryRepo) List(ctx context.Context, uid int64, p biz.Page, f
 	}
 	out := make([]biz.BrowsingHistoryItem, 0, len(rows))
 	for _, h := range rows {
-		effective, e := biz.EffectivePriceMinor(h.PriceMinor, h.Discount)
-		if e != nil {
-			return nil, "", e
-		}
-		item := biz.BrowsingHistoryItem{ProductID: h.ProductID, Name: h.Name, PriceMinor: h.PriceMinor, EffectivePriceMinor: effective, CoverImageJSON: string(h.CoverImage), Available: h.Available, LastViewedAt: h.LastViewedAt.Time}
-		if !item.Available {
-			item.PriceMinor = 0
-			item.EffectivePriceMinor = 0
+		// History records the visit, not a snapshot of product metadata.
+		// A merchant can edit the current product after taking it off shelf.
+		item := biz.BrowsingHistoryItem{ProductID: h.ProductID, Available: h.Available, LastViewedAt: h.LastViewedAt.Time, CoverImageJSON: "[]"}
+		if item.Available {
+			effective, err := biz.EffectivePriceMinor(h.PriceMinor, h.Discount)
+			if err != nil {
+				return nil, "", err
+			}
+			item.Name, item.CoverImageJSON = h.Name, string(h.CoverImage)
+			item.PriceMinor, item.EffectivePriceMinor = h.PriceMinor, effective
 		}
 		out = append(out, item)
 	}
