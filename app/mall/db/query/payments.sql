@@ -37,11 +37,6 @@ WHERE order_id = $1
 ORDER BY created_at DESC, id DESC
 FOR UPDATE;
 
--- name: GetPaymentByThirdPartyTxID :one
-SELECT *
-FROM payments
-WHERE third_party_tx_id = $1;
-
 -- name: MarkPaymentClosePending :one
 UPDATE payments
 SET status = 'close_pending',
@@ -71,13 +66,6 @@ WHERE id = $1
   AND (reconciliation_status <> 'required' OR reconciliation_reason IS DISTINCT FROM $2 OR reconciliation_detail IS DISTINCT FROM $3)
 RETURNING *;
 
--- name: UpdatePaymentRefunded :execrows
-UPDATE payments
-SET status = 'refunded',
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = $1
-  AND status = 'success';
-
 -- name: CreatePaymentWithOutTradeNo :one
 INSERT INTO payments (
   order_id,
@@ -91,15 +79,6 @@ INSERT INTO payments (
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;
-
--- name: GetActivePaymentByOrderChannel :one
-SELECT *
-FROM payments
-WHERE order_id = $1
-  AND pay_channel = $2
-  AND status IN ('creating', 'pending', 'close_pending')
-ORDER BY created_at DESC, id DESC
-LIMIT 1;
 
 -- name: GetActivePaymentByOrder :one
 SELECT *
@@ -135,18 +114,6 @@ SET status = 'pending',
     prepay_lease_token = NULL,
     prepay_lease_until = NULL,
     last_error = NULL,
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = $1
-  AND status = 'creating'
-  AND prepay_lease_token = $2
-RETURNING *;
-
--- name: FailPaymentPrepay :one
-UPDATE payments
-SET status = 'failed',
-    prepay_lease_token = NULL,
-    prepay_lease_until = NULL,
-    last_error = $3,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
   AND status = 'creating'

@@ -367,7 +367,6 @@ type PaymentRepo interface {
 	// GetPaymentForJob bypasses caches so manual retries observe committed versions.
 	GetPaymentForJob(context.Context, int64) (*PaymentDO, error)
 	GetLatestPaymentByOrder(context.Context, int64) (*PaymentDO, error)
-	GetActivePaymentByOrderMethod(context.Context, int64, string) (*PaymentDO, error)
 	GetPaymentByOutTradeNo(context.Context, string) (*PaymentDO, error)
 	GetDatabaseTime(context.Context) (time.Time, error)
 	BeginPaymentNotificationProcessing(context.Context, int64, string, string) (bool, error)

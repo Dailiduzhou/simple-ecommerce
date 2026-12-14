@@ -37,9 +37,6 @@ func TestEventPaginationBreaksStartTimeTiesIntegration(t *testing.T) {
 		"status": func(offset int32) ([]db.ScheduledEvent, error) {
 			return q.ListEventsByStatus(f.ctx, db.ListEventsByStatusParams{Status: 0, Limit: 4, Offset: offset})
 		},
-		"upcoming": func(offset int32) ([]db.ScheduledEvent, error) {
-			return q.ListUpcomingEvents(f.ctx, db.ListUpcomingEventsParams{Limit: 4, Offset: offset})
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var ids []int64

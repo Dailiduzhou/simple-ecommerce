@@ -68,10 +68,8 @@ type Querier interface {
 	DeleteShippingAddress(ctx context.Context, arg DeleteShippingAddressParams) error
 	DeleteUser(ctx context.Context, id int64) error
 	DeleteUserComments(ctx context.Context, authorID pgtype.Int8) error
-	FailPaymentPrepay(ctx context.Context, arg FailPaymentPrepayParams) (Payment, error)
 	FinalizePaymentPrepay(ctx context.Context, arg FinalizePaymentPrepayParams) (Payment, error)
 	GetActivePaymentByOrder(ctx context.Context, orderID int64) (Payment, error)
-	GetActivePaymentByOrderChannel(ctx context.Context, arg GetActivePaymentByOrderChannelParams) (Payment, error)
 	GetCategory(ctx context.Context, id int64) (Category, error)
 	GetComment(ctx context.Context, arg GetCommentParams) (PostComment, error)
 	// Unlike CURRENT_TIMESTAMP, this also advances while a transaction waits for locks.
@@ -96,7 +94,6 @@ type Querier interface {
 	GetOrderRefundByPaymentID(ctx context.Context, paymentID pgtype.Int8) (OrderRefund, error)
 	GetPayment(ctx context.Context, id int64) (Payment, error)
 	GetPaymentByOutTradeNo(ctx context.Context, outTradeNo string) (Payment, error)
-	GetPaymentByThirdPartyTxID(ctx context.Context, thirdPartyTxID pgtype.Text) (Payment, error)
 	GetPaymentForUpdate(ctx context.Context, id int64) (Payment, error)
 	GetPaymentNotification(ctx context.Context, id int64) (PaymentNotification, error)
 	GetPaymentNotificationByEvent(ctx context.Context, arg GetPaymentNotificationByEventParams) (PaymentNotification, error)
@@ -133,7 +130,6 @@ type Querier interface {
 	HasProductMediaBinding(ctx context.Context, mediaID int64) (bool, error)
 	HasUnresolvedProviderRefund(ctx context.Context, paymentID int64) (bool, error)
 	HideUserPosts(ctx context.Context, authorID pgtype.Int8) error
-	IncrementProductStock(ctx context.Context, arg IncrementProductStockParams) error
 	LikePost(ctx context.Context, arg LikePostParams) error
 	ListAllOrders(ctx context.Context, arg ListAllOrdersParams) ([]Order, error)
 	ListBrowsingHistory(ctx context.Context, arg ListBrowsingHistoryParams) ([]ListBrowsingHistoryRow, error)
@@ -169,7 +165,6 @@ type Querier interface {
 	ListStalePendingRefunds(ctx context.Context, arg ListStalePendingRefundsParams) ([]OrderRefund, error)
 	ListSubCategories(ctx context.Context, arg ListSubCategoriesParams) ([]Category, error)
 	ListTopCategories(ctx context.Context, arg ListTopCategoriesParams) ([]Category, error)
-	ListUpcomingEvents(ctx context.Context, arg ListUpcomingEventsParams) ([]ScheduledEvent, error)
 	LockCacheInvalidations(ctx context.Context, limit int32) ([]CacheInvalidation, error)
 	LockCommunityUser(ctx context.Context, id int64) (User, error)
 	// Each class gets its own bounded budget: arbitrarily many failed deletions
@@ -256,7 +251,6 @@ type Querier interface {
 	UpdateCategory(ctx context.Context, arg UpdateCategoryParams) (Category, error)
 	UpdateEvent(ctx context.Context, arg UpdateEventParams) (UpdateEventRow, error)
 	UpdateEventStatus(ctx context.Context, arg UpdateEventStatusParams) (Event, error)
-	UpdatePaymentRefunded(ctx context.Context, id int64) (int64, error)
 	UpdatePost(ctx context.Context, arg UpdatePostParams) (Post, error)
 	UpdateProduct(ctx context.Context, arg UpdateProductParams) (Product, error)
 	UpdateProductStatus(ctx context.Context, arg UpdateProductStatusParams) (Product, error)

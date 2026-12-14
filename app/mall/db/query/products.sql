@@ -92,13 +92,6 @@ WHERE id = $1
   AND deleted_at IS NULL
 RETURNING stock;
 
--- name: IncrementProductStock :exec
-UPDATE products
-SET stock = stock + $2,
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = $1
-  AND deleted_at IS NULL;
-
 -- name: SoftDeleteProduct :exec
 UPDATE products
 SET deleted_at = CURRENT_TIMESTAMP

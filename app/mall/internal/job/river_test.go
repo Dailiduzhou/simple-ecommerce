@@ -95,10 +95,6 @@ func (r *workerRepo) GetLatestPaymentByOrder(context.Context, int64) (*biz.Payme
 	return r.payment, nil
 }
 
-func (r *workerRepo) GetActivePaymentByOrderMethod(context.Context, int64, string) (*biz.PaymentDO, error) {
-	return r.payment, nil
-}
-
 func (r *workerRepo) GetPaymentByOutTradeNo(context.Context, string) (*biz.PaymentDO, error) {
 	return r.payment, nil
 }

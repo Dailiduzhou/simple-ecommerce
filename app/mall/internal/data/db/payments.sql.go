@@ -194,56 +194,6 @@ func (q *Queries) CreatePaymentWithOutTradeNo(ctx context.Context, arg CreatePay
 	return i, err
 }
 
-const failPaymentPrepay = `-- name: FailPaymentPrepay :one
-UPDATE payments
-SET status = 'failed',
-    prepay_lease_token = NULL,
-    prepay_lease_until = NULL,
-    last_error = $3,
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = $1
-  AND status = 'creating'
-  AND prepay_lease_token = $2
-RETURNING id, order_id, user_id, merchant_id, amount_minor, currency, status, pay_channel, third_party_tx_id, out_trade_no, action_type, action_payload, paid_at, reconciliation_status, reconciliation_version, reconciliation_reason, reconciliation_detail, prepay_lease_token, prepay_lease_until, prepay_attempts, last_error, created_at, updated_at
-`
-
-type FailPaymentPrepayParams struct {
-	ID               int64
-	PrepayLeaseToken pgtype.Text
-	LastError        pgtype.Text
-}
-
-func (q *Queries) FailPaymentPrepay(ctx context.Context, arg FailPaymentPrepayParams) (Payment, error) {
-	row := q.db.QueryRow(ctx, failPaymentPrepay, arg.ID, arg.PrepayLeaseToken, arg.LastError)
-	var i Payment
-	err := row.Scan(
-		&i.ID,
-		&i.OrderID,
-		&i.UserID,
-		&i.MerchantID,
-		&i.AmountMinor,
-		&i.Currency,
-		&i.Status,
-		&i.PayChannel,
-		&i.ThirdPartyTxID,
-		&i.OutTradeNo,
-		&i.ActionType,
-		&i.ActionPayload,
-		&i.PaidAt,
-		&i.ReconciliationStatus,
-		&i.ReconciliationVersion,
-		&i.ReconciliationReason,
-		&i.ReconciliationDetail,
-		&i.PrepayLeaseToken,
-		&i.PrepayLeaseUntil,
-		&i.PrepayAttempts,
-		&i.LastError,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const finalizePaymentPrepay = `-- name: FinalizePaymentPrepay :one
 UPDATE payments
 SET status = 'pending',
@@ -313,52 +263,6 @@ LIMIT 1
 
 func (q *Queries) GetActivePaymentByOrder(ctx context.Context, orderID int64) (Payment, error) {
 	row := q.db.QueryRow(ctx, getActivePaymentByOrder, orderID)
-	var i Payment
-	err := row.Scan(
-		&i.ID,
-		&i.OrderID,
-		&i.UserID,
-		&i.MerchantID,
-		&i.AmountMinor,
-		&i.Currency,
-		&i.Status,
-		&i.PayChannel,
-		&i.ThirdPartyTxID,
-		&i.OutTradeNo,
-		&i.ActionType,
-		&i.ActionPayload,
-		&i.PaidAt,
-		&i.ReconciliationStatus,
-		&i.ReconciliationVersion,
-		&i.ReconciliationReason,
-		&i.ReconciliationDetail,
-		&i.PrepayLeaseToken,
-		&i.PrepayLeaseUntil,
-		&i.PrepayAttempts,
-		&i.LastError,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const getActivePaymentByOrderChannel = `-- name: GetActivePaymentByOrderChannel :one
-SELECT id, order_id, user_id, merchant_id, amount_minor, currency, status, pay_channel, third_party_tx_id, out_trade_no, action_type, action_payload, paid_at, reconciliation_status, reconciliation_version, reconciliation_reason, reconciliation_detail, prepay_lease_token, prepay_lease_until, prepay_attempts, last_error, created_at, updated_at
-FROM payments
-WHERE order_id = $1
-  AND pay_channel = $2
-  AND status IN ('creating', 'pending', 'close_pending')
-ORDER BY created_at DESC, id DESC
-LIMIT 1
-`
-
-type GetActivePaymentByOrderChannelParams struct {
-	OrderID    int64
-	PayChannel string
-}
-
-func (q *Queries) GetActivePaymentByOrderChannel(ctx context.Context, arg GetActivePaymentByOrderChannelParams) (Payment, error) {
-	row := q.db.QueryRow(ctx, getActivePaymentByOrderChannel, arg.OrderID, arg.PayChannel)
 	var i Payment
 	err := row.Scan(
 		&i.ID,
@@ -484,43 +388,6 @@ WHERE out_trade_no = $1
 
 func (q *Queries) GetPaymentByOutTradeNo(ctx context.Context, outTradeNo string) (Payment, error) {
 	row := q.db.QueryRow(ctx, getPaymentByOutTradeNo, outTradeNo)
-	var i Payment
-	err := row.Scan(
-		&i.ID,
-		&i.OrderID,
-		&i.UserID,
-		&i.MerchantID,
-		&i.AmountMinor,
-		&i.Currency,
-		&i.Status,
-		&i.PayChannel,
-		&i.ThirdPartyTxID,
-		&i.OutTradeNo,
-		&i.ActionType,
-		&i.ActionPayload,
-		&i.PaidAt,
-		&i.ReconciliationStatus,
-		&i.ReconciliationVersion,
-		&i.ReconciliationReason,
-		&i.ReconciliationDetail,
-		&i.PrepayLeaseToken,
-		&i.PrepayLeaseUntil,
-		&i.PrepayAttempts,
-		&i.LastError,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const getPaymentByThirdPartyTxID = `-- name: GetPaymentByThirdPartyTxID :one
-SELECT id, order_id, user_id, merchant_id, amount_minor, currency, status, pay_channel, third_party_tx_id, out_trade_no, action_type, action_payload, paid_at, reconciliation_status, reconciliation_version, reconciliation_reason, reconciliation_detail, prepay_lease_token, prepay_lease_until, prepay_attempts, last_error, created_at, updated_at
-FROM payments
-WHERE third_party_tx_id = $1
-`
-
-func (q *Queries) GetPaymentByThirdPartyTxID(ctx context.Context, thirdPartyTxID pgtype.Text) (Payment, error) {
-	row := q.db.QueryRow(ctx, getPaymentByThirdPartyTxID, thirdPartyTxID)
 	var i Payment
 	err := row.Scan(
 		&i.ID,
@@ -891,20 +758,4 @@ func (q *Queries) RequirePaymentReconciliation(ctx context.Context, arg RequireP
 		&i.UpdatedAt,
 	)
 	return i, err
-}
-
-const updatePaymentRefunded = `-- name: UpdatePaymentRefunded :execrows
-UPDATE payments
-SET status = 'refunded',
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = $1
-  AND status = 'success'
-`
-
-func (q *Queries) UpdatePaymentRefunded(ctx context.Context, id int64) (int64, error) {
-	result, err := q.db.Exec(ctx, updatePaymentRefunded, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }

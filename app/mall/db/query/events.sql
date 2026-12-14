@@ -27,12 +27,6 @@ WHERE status = $1
 ORDER BY start_at, id
 LIMIT $2 OFFSET $3;
 
--- name: ListUpcomingEvents :many
-SELECT * FROM scheduled_events
-WHERE status = 0
-ORDER BY start_at, id
-LIMIT $1 OFFSET $2;
-
 -- name: UpdateEvent :one
 UPDATE events
 SET name = $2,

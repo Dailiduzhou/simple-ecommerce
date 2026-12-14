@@ -731,21 +731,6 @@ func (mr *MockQuerierMockRecorder) DeleteUserComments(ctx, authorID interface{})
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteUserComments", reflect.TypeOf((*MockQuerier)(nil).DeleteUserComments), ctx, authorID)
 }
 
-// FailPaymentPrepay mocks base method.
-func (m *MockQuerier) FailPaymentPrepay(ctx context.Context, arg db.FailPaymentPrepayParams) (db.Payment, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FailPaymentPrepay", ctx, arg)
-	ret0, _ := ret[0].(db.Payment)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// FailPaymentPrepay indicates an expected call of FailPaymentPrepay.
-func (mr *MockQuerierMockRecorder) FailPaymentPrepay(ctx, arg interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FailPaymentPrepay", reflect.TypeOf((*MockQuerier)(nil).FailPaymentPrepay), ctx, arg)
-}
-
 // FinalizePaymentPrepay mocks base method.
 func (m *MockQuerier) FinalizePaymentPrepay(ctx context.Context, arg db.FinalizePaymentPrepayParams) (db.Payment, error) {
 	m.ctrl.T.Helper()
@@ -774,21 +759,6 @@ func (m *MockQuerier) GetActivePaymentByOrder(ctx context.Context, orderID int64
 func (mr *MockQuerierMockRecorder) GetActivePaymentByOrder(ctx, orderID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetActivePaymentByOrder", reflect.TypeOf((*MockQuerier)(nil).GetActivePaymentByOrder), ctx, orderID)
-}
-
-// GetActivePaymentByOrderChannel mocks base method.
-func (m *MockQuerier) GetActivePaymentByOrderChannel(ctx context.Context, arg db.GetActivePaymentByOrderChannelParams) (db.Payment, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetActivePaymentByOrderChannel", ctx, arg)
-	ret0, _ := ret[0].(db.Payment)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetActivePaymentByOrderChannel indicates an expected call of GetActivePaymentByOrderChannel.
-func (mr *MockQuerierMockRecorder) GetActivePaymentByOrderChannel(ctx, arg interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetActivePaymentByOrderChannel", reflect.TypeOf((*MockQuerier)(nil).GetActivePaymentByOrderChannel), ctx, arg)
 }
 
 // GetCategory mocks base method.
@@ -1059,21 +1029,6 @@ func (m *MockQuerier) GetPaymentByOutTradeNo(ctx context.Context, outTradeNo str
 func (mr *MockQuerierMockRecorder) GetPaymentByOutTradeNo(ctx, outTradeNo interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPaymentByOutTradeNo", reflect.TypeOf((*MockQuerier)(nil).GetPaymentByOutTradeNo), ctx, outTradeNo)
-}
-
-// GetPaymentByThirdPartyTxID mocks base method.
-func (m *MockQuerier) GetPaymentByThirdPartyTxID(ctx context.Context, thirdPartyTxID pgtype.Text) (db.Payment, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetPaymentByThirdPartyTxID", ctx, thirdPartyTxID)
-	ret0, _ := ret[0].(db.Payment)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetPaymentByThirdPartyTxID indicates an expected call of GetPaymentByThirdPartyTxID.
-func (mr *MockQuerierMockRecorder) GetPaymentByThirdPartyTxID(ctx, thirdPartyTxID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPaymentByThirdPartyTxID", reflect.TypeOf((*MockQuerier)(nil).GetPaymentByThirdPartyTxID), ctx, thirdPartyTxID)
 }
 
 // GetPaymentForUpdate mocks base method.
@@ -1433,20 +1388,6 @@ func (m *MockQuerier) HideUserPosts(ctx context.Context, authorID pgtype.Int8) e
 func (mr *MockQuerierMockRecorder) HideUserPosts(ctx, authorID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HideUserPosts", reflect.TypeOf((*MockQuerier)(nil).HideUserPosts), ctx, authorID)
-}
-
-// IncrementProductStock mocks base method.
-func (m *MockQuerier) IncrementProductStock(ctx context.Context, arg db.IncrementProductStockParams) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "IncrementProductStock", ctx, arg)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// IncrementProductStock indicates an expected call of IncrementProductStock.
-func (mr *MockQuerierMockRecorder) IncrementProductStock(ctx, arg interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IncrementProductStock", reflect.TypeOf((*MockQuerier)(nil).IncrementProductStock), ctx, arg)
 }
 
 // LikePost mocks base method.
@@ -1836,21 +1777,6 @@ func (m *MockQuerier) ListTopCategories(ctx context.Context, arg db.ListTopCateg
 func (mr *MockQuerierMockRecorder) ListTopCategories(ctx, arg interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListTopCategories", reflect.TypeOf((*MockQuerier)(nil).ListTopCategories), ctx, arg)
-}
-
-// ListUpcomingEvents mocks base method.
-func (m *MockQuerier) ListUpcomingEvents(ctx context.Context, arg db.ListUpcomingEventsParams) ([]db.ScheduledEvent, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListUpcomingEvents", ctx, arg)
-	ret0, _ := ret[0].([]db.ScheduledEvent)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// ListUpcomingEvents indicates an expected call of ListUpcomingEvents.
-func (mr *MockQuerierMockRecorder) ListUpcomingEvents(ctx, arg interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListUpcomingEvents", reflect.TypeOf((*MockQuerier)(nil).ListUpcomingEvents), ctx, arg)
 }
 
 // LockCacheInvalidations mocks base method.
@@ -2707,21 +2633,6 @@ func (m *MockQuerier) UpdateEventStatus(ctx context.Context, arg db.UpdateEventS
 func (mr *MockQuerierMockRecorder) UpdateEventStatus(ctx, arg interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateEventStatus", reflect.TypeOf((*MockQuerier)(nil).UpdateEventStatus), ctx, arg)
-}
-
-// UpdatePaymentRefunded mocks base method.
-func (m *MockQuerier) UpdatePaymentRefunded(ctx context.Context, id int64) (int64, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdatePaymentRefunded", ctx, id)
-	ret0, _ := ret[0].(int64)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// UpdatePaymentRefunded indicates an expected call of UpdatePaymentRefunded.
-func (mr *MockQuerierMockRecorder) UpdatePaymentRefunded(ctx, id interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdatePaymentRefunded", reflect.TypeOf((*MockQuerier)(nil).UpdatePaymentRefunded), ctx, id)
 }
 
 // UpdatePost mocks base method.

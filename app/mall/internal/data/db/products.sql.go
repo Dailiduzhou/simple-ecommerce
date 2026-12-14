@@ -247,24 +247,6 @@ func (q *Queries) GetProductMerchant(ctx context.Context, id int64) (int64, erro
 	return merchant_id, err
 }
 
-const incrementProductStock = `-- name: IncrementProductStock :exec
-UPDATE products
-SET stock = stock + $2,
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = $1
-  AND deleted_at IS NULL
-`
-
-type IncrementProductStockParams struct {
-	ID    int64
-	Stock int32
-}
-
-func (q *Queries) IncrementProductStock(ctx context.Context, arg IncrementProductStockParams) error {
-	_, err := q.db.Exec(ctx, incrementProductStock, arg.ID, arg.Stock)
-	return err
-}
-
 const listProducts = `-- name: ListProducts :many
 SELECT id, merchant_id, category_id, name, price_minor, discount, stock, status, cover_image, media_assets, description, created_at, updated_at, deleted_at
 FROM products

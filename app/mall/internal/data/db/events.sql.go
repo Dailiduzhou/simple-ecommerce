@@ -189,50 +189,6 @@ func (q *Queries) ListEventsByStatus(ctx context.Context, arg ListEventsByStatus
 	return items, nil
 }
 
-const listUpcomingEvents = `-- name: ListUpcomingEvents :many
-SELECT id, name, status, start_at, end_at, cover_image, media_assets, description, created_at, updated_at, deleted_at FROM scheduled_events
-WHERE status = 0
-ORDER BY start_at, id
-LIMIT $1 OFFSET $2
-`
-
-type ListUpcomingEventsParams struct {
-	Limit  int32
-	Offset int32
-}
-
-func (q *Queries) ListUpcomingEvents(ctx context.Context, arg ListUpcomingEventsParams) ([]ScheduledEvent, error) {
-	rows, err := q.db.Query(ctx, listUpcomingEvents, arg.Limit, arg.Offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ScheduledEvent
-	for rows.Next() {
-		var i ScheduledEvent
-		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.Status,
-			&i.StartAt,
-			&i.EndAt,
-			&i.CoverImage,
-			&i.MediaAssets,
-			&i.Description,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.DeletedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const softDeleteEvent = `-- name: SoftDeleteEvent :exec
 UPDATE events
 SET deleted_at = CURRENT_TIMESTAMP

@@ -183,12 +183,6 @@ func (r *PaymentRepo) GetLatestPaymentByOrder(ctx context.Context, orderID int64
 	})
 }
 
-func (r *PaymentRepo) GetActivePaymentByOrderMethod(ctx context.Context, orderID int64, method string) (*biz.PaymentDO, error) {
-	return r.getPayment(ctx, redisKey("payment", "order", orderID, "gen"), func(gen int64) string { return redisKey("payment", "order", orderID, "active", method, "g", gen) }, func() (db.Payment, error) {
-		return querierFromContext(ctx, r.data.q).GetActivePaymentByOrderChannel(ctx, db.GetActivePaymentByOrderChannelParams{OrderID: orderID, PayChannel: method})
-	})
-}
-
 func (r *PaymentRepo) getActivePaymentByOrder(ctx context.Context, orderID int64) (*biz.PaymentDO, error) {
 	row, err := querierFromContext(ctx, r.data.q).GetActivePaymentByOrder(ctx, orderID)
 	if stderrors.Is(err, pgx.ErrNoRows) {
