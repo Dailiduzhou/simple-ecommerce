@@ -346,11 +346,11 @@ func yuanToFen(value string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	minor := amount.Shift(2)
-	if !minor.Equal(minor.Truncate(0)) {
-		return 0, fmt.Errorf("amount has sub-minor precision")
+	minor, err := biz.ProductPriceMinor(amount)
+	if err != nil {
+		return 0, fmt.Errorf("invalid Alipay amount: expected non-negative int64 minor units")
 	}
-	return minor.IntPart(), nil
+	return minor, nil
 }
 
 func mapAlipayTradeState(state string) (biz.TradeState, string) {

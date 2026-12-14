@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	stderrors "errors"
+	"math"
 	"net/http"
 	"testing"
 	"time"
@@ -41,8 +42,13 @@ func TestAlipayMoneyConversionUsesExactMinorUnits(t *testing.T) {
 	amount, err := yuanToFen("100.00")
 	require.NoError(t, err)
 	require.Equal(t, int64(10000), amount)
-	_, err = yuanToFen("0.001")
-	require.Error(t, err)
+	amount, err = yuanToFen("92233720368547758.07")
+	require.NoError(t, err)
+	require.EqualValues(t, math.MaxInt64, amount)
+	for _, raw := range []string{"0.001", "-0.01", "92233720368547758.08", "184467440737095516.17", "1e200"} {
+		_, err := yuanToFen(raw)
+		require.Error(t, err, raw)
+	}
 }
 
 func TestMapAlipayTradeState(t *testing.T) {
