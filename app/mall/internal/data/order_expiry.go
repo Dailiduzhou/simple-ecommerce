@@ -126,13 +126,7 @@ func (r *OrderExpiryRepo) ExpireOrder(ctx context.Context, orderID int64) error 
 		if hasActive {
 			return nil
 		}
-		if _, err := q.MarkOrderCancelling(ctx, orderID); err != nil {
-			return err
-		}
-		if err := q.RestoreOrderItemStock(ctx, orderID); err != nil {
-			return err
-		}
-		if _, err = q.MarkOrderCancelled(ctx, orderID); err != nil {
+		if err := cancelPendingOrder(ctx, q, orderID); err != nil {
 			return err
 		}
 		cancelled = true

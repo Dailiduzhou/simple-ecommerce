@@ -295,9 +295,8 @@ func TestOrderRepo_CancelRestoresStockOnlyAfterCASAndRejectsPaidOrder(t *testing
 		order := db.Order{ID: 1, UserID: 42, Status: biz.OrderStatusPendingPayment, OutTradeNo: "order_1"}
 		q.EXPECT().GetOrderByUserForUpdate(gomock.Any(), db.GetOrderByUserForUpdateParams{ID: 1, UserID: 42}).Return(order, nil)
 		q.EXPECT().ListPaymentsByOrderForUpdate(gomock.Any(), int64(1)).Return(nil, nil)
-		q.EXPECT().MarkOrderCancelling(gomock.Any(), int64(1)).Return(order, nil)
-		q.EXPECT().RestoreOrderItemStock(gomock.Any(), int64(1)).Return(nil)
 		q.EXPECT().MarkOrderCancelled(gomock.Any(), int64(1)).Return(order, nil)
+		q.EXPECT().RestoreOrderItemStock(gomock.Any(), int64(1)).Return(nil)
 		q.EXPECT().ListOrderProductCacheTargets(gomock.Any(), int64(1)).Return(nil, nil)
 		d := newTestData(t, q, redisServer)
 		repo := NewOrderRepo(d, testTxManager{q: q}, log.DefaultLogger)

@@ -152,7 +152,7 @@ CREATE TABLE orders (
   ),
   CONSTRAINT orders_amount_check CHECK (total_amount_minor > 0),
   CONSTRAINT orders_status_check CHECK (
-    status IN ('pending_payment', 'paid', 'shipped', 'completed', 'cancelling', 'cancelled', 'refunded')
+    status IN ('pending_payment', 'paid', 'shipped', 'completed', 'cancelled', 'refunded')
   ),
   CONSTRAINT orders_completion_check CHECK (
     is_completed = (status IN ('completed', 'cancelled', 'refunded'))

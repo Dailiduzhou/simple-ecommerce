@@ -52,7 +52,7 @@ SELECT COALESCE(SUM(oi.quantity), 0)::bigint AS reserved
 FROM order_items oi
 JOIN orders o ON o.id = oi.order_id
 WHERE oi.product_id = $1
-  AND o.status IN ('pending_payment', 'cancelling', 'paid');
+  AND o.status IN ('pending_payment', 'paid');
 
 -- name: ListOrderCoverObjects :many
 -- Only order-bound private objects, never arbitrary product JSON locators.

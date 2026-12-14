@@ -20,7 +20,6 @@ const (
 	OrderStatusPaid           = "paid"
 	OrderStatusShipped        = "shipped"
 	OrderStatusCompleted      = "completed"
-	OrderStatusCancelling     = "cancelling"
 	OrderStatusCancelled      = "cancelled"
 	OrderStatusRefunded       = "refunded"
 	DefaultCurrency           = "CNY"

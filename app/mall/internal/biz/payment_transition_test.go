@@ -8,7 +8,7 @@ import (
 )
 
 func TestPaymentSuccessDecisionMatrix(t *testing.T) {
-	for _, status := range []string{OrderStatusPendingPayment, OrderStatusPaid, OrderStatusShipped, OrderStatusCompleted, OrderStatusCancelling, OrderStatusCancelled, OrderStatusRefunded, "unknown"} {
+	for _, status := range []string{OrderStatusPendingPayment, OrderStatusPaid, OrderStatusShipped, OrderStatusCompleted, OrderStatusCancelled, OrderStatusRefunded, "unknown"} {
 		for _, sibling := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/sibling=%t", status, sibling), func(t *testing.T) {
 				d, err := DecidePaymentSuccess(status, sibling)
@@ -17,7 +17,7 @@ func TestPaymentSuccessDecisionMatrix(t *testing.T) {
 					require.NoError(t, err)
 					require.False(t, d.MarkOrderPaid)
 					require.Equal(t, "duplicate_success", d.ReconciliationReason)
-				case status == OrderStatusCancelled || status == OrderStatusCancelling:
+				case status == OrderStatusCancelled:
 					require.NoError(t, err)
 					require.False(t, d.MarkOrderPaid)
 					require.Equal(t, "late_success_after_cancel", d.ReconciliationReason)
@@ -45,7 +45,6 @@ func TestRefundPurposeMatrix(t *testing.T) {
 		{OrderStatusCompleted, 2, RefundDuplicate},
 		{OrderStatusRefunded, 2, RefundDuplicate},
 		{OrderStatusCancelled, 0, RefundLate},
-		{OrderStatusCancelling, 0, RefundLate},
 		{OrderStatusShipped, 1, ""},
 		{OrderStatusCompleted, 1, ""},
 		{OrderStatusRefunded, 1, ""},

@@ -122,21 +122,13 @@ WHERE id = $1
   AND status = 'paid'
 RETURNING *;
 
--- name: MarkOrderCancelling :one
-UPDATE orders
-SET status = 'cancelling',
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = $1
-  AND status = 'pending_payment'
-RETURNING *;
-
 -- name: MarkOrderCancelled :one
 UPDATE orders
 SET is_completed = TRUE,
     status = 'cancelled',
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
-  AND status = 'cancelling'
+  AND status = 'pending_payment'
 RETURNING *;
 
 -- name: HasOngoingOrders :one

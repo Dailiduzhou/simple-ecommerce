@@ -16,8 +16,8 @@ func DecidePaymentSuccess(orderStatus string, anotherPaymentSucceeded bool) (Pay
 	switch orderStatus {
 	case OrderStatusPendingPayment:
 		return PaymentSuccessDecision{MarkOrderPaid: true}, nil
-	case OrderStatusCancelling, OrderStatusCancelled:
-		return PaymentSuccessDecision{ReconciliationReason: "late_success_after_cancel", ReconciliationDetail: "payment succeeded after order cancellation started"}, nil
+	case OrderStatusCancelled:
+		return PaymentSuccessDecision{ReconciliationReason: "late_success_after_cancel", ReconciliationDetail: "payment succeeded after order cancellation"}, nil
 	case OrderStatusPaid, OrderStatusShipped, OrderStatusCompleted:
 		return PaymentSuccessDecision{}, nil
 	default:
@@ -49,7 +49,7 @@ func DecideRefundPurpose(orderStatus string, paidPaymentID, paymentID int64) (Re
 	if paidPaymentID == paymentID && orderStatus == OrderStatusPaid {
 		return RefundOrderCancel, nil
 	}
-	if paidPaymentID == 0 && (orderStatus == OrderStatusCancelled || orderStatus == OrderStatusCancelling) {
+	if paidPaymentID == 0 && orderStatus == OrderStatusCancelled {
 		return RefundLate, nil
 	}
 	return "", ErrPaymentStateConflict

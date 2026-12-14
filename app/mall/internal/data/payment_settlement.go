@@ -338,16 +338,8 @@ func finalizeOrderAfterPaymentInactive(ctx context.Context, q db.Querier, order 
 		return false, nil
 	}
 	if !hasActive && !hasReconciliation && order.Status == biz.OrderStatusPendingPayment {
-		if _, err := q.MarkOrderCancelling(ctx, order.ID); err != nil {
-			return false, err
-		}
-		if err := q.RestoreOrderItemStock(ctx, order.ID); err != nil {
-			return false, err
-		}
-		if _, err := q.MarkOrderCancelled(ctx, order.ID); err != nil {
-			return false, err
-		}
-		return true, nil
+		err := cancelPendingOrder(ctx, q, order.ID)
+		return err == nil, err
 	}
 	return false, nil
 }

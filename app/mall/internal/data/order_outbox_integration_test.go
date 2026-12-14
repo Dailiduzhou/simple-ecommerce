@@ -70,7 +70,7 @@ func TestOrderOutboxRecoversAllScopesWithoutFastPathIntegration(t *testing.T) {
 	}
 	orderID, _, _ := f.seedPayment(t, biz.PaymentStatusPending)
 	recover := NewCacheInvalidationRepo(f.data, f.tx, log.DefaultLogger)
-	for _, status := range []string{biz.OrderStatusPendingPayment, biz.OrderStatusPaid, biz.OrderStatusShipped, biz.OrderStatusCompleted, biz.OrderStatusCancelling, biz.OrderStatusCancelled, biz.OrderStatusRefunded} {
+	for _, status := range []string{biz.OrderStatusPendingPayment, biz.OrderStatusPaid, biz.OrderStatusShipped, biz.OrderStatusCompleted, biz.OrderStatusCancelled, biz.OrderStatusRefunded} {
 		t.Run(status, func(t *testing.T) {
 			completed := status == biz.OrderStatusCompleted || status == biz.OrderStatusCancelled || status == biz.OrderStatusRefunded
 			if status != biz.OrderStatusPendingPayment {

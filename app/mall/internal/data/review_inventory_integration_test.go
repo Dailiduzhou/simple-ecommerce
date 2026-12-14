@@ -12,6 +12,7 @@ import (
 	"github.com/Dailiduzhou/simple-ecommerce/app/mall/internal/biz"
 	kerrors "github.com/go-kratos/kratos/v2/errors"
 	"github.com/go-kratos/kratos/v2/log"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 )
@@ -206,10 +207,39 @@ func TestStockAdjustmentLeavesRoomForCancelAndRefundIntegration(t *testing.T) {
 	}
 }
 
+func TestCancelRollsBackWhenStockRestorationFailsIntegration(t *testing.T) {
+	f := newCorrectnessFixture(t)
+	orders := shippingOrderUsecase(f, f.tx)
+	order, err := orders.CreateOrder(f.ctx, shippingCheckout(f))
+	require.NoError(t, err)
+
+	// Bypass the normal stock limit to force a database error after the
+	// order transition. The transaction must roll back both operations.
+	_, err = f.pool.Exec(f.ctx, "UPDATE products SET stock=$1 WHERE id=$2", math.MaxInt32, f.productID)
+	require.NoError(t, err)
+	err = orders.CancelOrder(f.ctx, order.ID, f.userID)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "22003", pgErr.Code)
+	stored, err := f.data.q.GetOrder(f.ctx, order.ID)
+	require.NoError(t, err)
+	require.Equal(t, biz.OrderStatusPendingPayment, stored.Status)
+	require.False(t, stored.IsCompleted)
+
+	_, err = f.pool.Exec(f.ctx, "UPDATE products SET stock=99 WHERE id=$1", f.productID)
+	require.NoError(t, err)
+	for range 2 {
+		require.NoError(t, orders.CancelOrder(f.ctx, order.ID, f.userID))
+	}
+	var stock int
+	require.NoError(t, f.pool.QueryRow(f.ctx, "SELECT stock FROM products WHERE id=$1", f.productID).Scan(&stock))
+	require.Equal(t, 100, stock)
+}
+
 func TestRestorableStockIncludesOnlyUnfulfilledOrdersIntegration(t *testing.T) {
 	f := newCorrectnessFixture(t)
 	// Counts order items, not payments (which may include duplicate attempts).
-	for _, status := range []string{biz.OrderStatusPendingPayment, biz.OrderStatusCancelling, biz.OrderStatusPaid,
+	for _, status := range []string{biz.OrderStatusPendingPayment, biz.OrderStatusPaid,
 		biz.OrderStatusShipped, biz.OrderStatusCompleted, biz.OrderStatusCancelled, biz.OrderStatusRefunded} {
 		orderID, paymentID := fulfillmentOrder(t, f)
 		_, err := f.pool.Exec(f.ctx, `UPDATE orders SET status=$2::text, is_completed=($2::text IN ('completed','cancelled','refunded')) WHERE id=$1`, orderID, status)
@@ -219,5 +249,5 @@ func TestRestorableStockIncludesOnlyUnfulfilledOrdersIntegration(t *testing.T) {
 	}
 	reserved, err := f.data.q.GetRestorableProductStock(f.ctx, f.productID)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, reserved)
+	require.EqualValues(t, 2, reserved)
 }

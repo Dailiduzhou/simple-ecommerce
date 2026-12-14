@@ -207,7 +207,6 @@ type Querier interface {
 	MarkMediaDeleting(ctx context.Context, id int64) (int64, error)
 	MarkMediaStagingCleaned(ctx context.Context, id int64) error
 	MarkOrderCancelled(ctx context.Context, id int64) (Order, error)
-	MarkOrderCancelling(ctx context.Context, id int64) (Order, error)
 	MarkOrderCompleted(ctx context.Context, id int64) (Order, error)
 	MarkOrderPaid(ctx context.Context, arg MarkOrderPaidParams) (Order, error)
 	MarkOrderRefundSuccess(ctx context.Context, arg MarkOrderRefundSuccessParams) (OrderRefund, error)

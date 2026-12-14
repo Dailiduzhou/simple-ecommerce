@@ -432,14 +432,7 @@ func (r *OrderRepo) CancelOrderByUser(ctx context.Context, id, userID int64) err
 		if hasActive {
 			return biz.ErrOrderHasActivePayment
 		}
-		if _, err := q.MarkOrderCancelling(ctx, id); err != nil {
-			return err
-		}
-		if err := q.RestoreOrderItemStock(ctx, id); err != nil {
-			return err
-		}
-		_, err = q.MarkOrderCancelled(ctx, id)
-		return err
+		return cancelPendingOrder(ctx, q, id)
 	})
 	if err != nil {
 		return err
@@ -519,4 +512,13 @@ func toBizOrder(row db.Order) biz.Order {
 		Shipping: &biz.OrderShippingSnapshot{ReceiverName: row.ReceiverName, ReceiverPhoneEncrypt: row.ReceiverPhoneEncrypt,
 			Province: row.ShippingProvince, City: row.ShippingCity, District: row.ShippingDistrict, DetailAddress: row.ShippingDetailAddress},
 	}
+}
+
+// Call inside the transaction that locked the order and verified its payments.
+// Only the transition out of pending_payment can release the reservation.
+func cancelPendingOrder(ctx context.Context, q db.Querier, id int64) error {
+	if _, err := q.MarkOrderCancelled(ctx, id); err != nil {
+		return err
+	}
+	return q.RestoreOrderItemStock(ctx, id)
 }

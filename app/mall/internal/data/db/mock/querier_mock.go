@@ -2164,21 +2164,6 @@ func (mr *MockQuerierMockRecorder) MarkOrderCancelled(ctx, id interface{}) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkOrderCancelled", reflect.TypeOf((*MockQuerier)(nil).MarkOrderCancelled), ctx, id)
 }
 
-// MarkOrderCancelling mocks base method.
-func (m *MockQuerier) MarkOrderCancelling(ctx context.Context, id int64) (db.Order, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "MarkOrderCancelling", ctx, id)
-	ret0, _ := ret[0].(db.Order)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// MarkOrderCancelling indicates an expected call of MarkOrderCancelling.
-func (mr *MockQuerierMockRecorder) MarkOrderCancelling(ctx, id interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkOrderCancelling", reflect.TypeOf((*MockQuerier)(nil).MarkOrderCancelling), ctx, id)
-}
-
 // MarkOrderCompleted mocks base method.
 func (m *MockQuerier) MarkOrderCompleted(ctx context.Context, id int64) (db.Order, error) {
 	m.ctrl.T.Helper()
