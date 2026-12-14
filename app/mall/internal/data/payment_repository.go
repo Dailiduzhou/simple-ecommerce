@@ -266,6 +266,12 @@ func (r *PaymentRepo) markPayClosePending(ctx context.Context, args biz.CheckPay
 		if current.ID == 0 {
 			return biz.ErrPaymentNotFound
 		}
+		if args.ReconciliationVersion == 0 && biz.ReconciliationNeedsReview(current.ReconciliationStatus) {
+			if args.Synchronous {
+				return biz.ErrPaymentReconciliationRequired
+			}
+			return markNotificationProcessed(ctx, q, args.NotificationID)
+		}
 		if !biz.ReconciliationJobCurrent(args.ReconciliationVersion, current.ReconciliationVersion, current.ReconciliationStatus) {
 			return nil
 		}

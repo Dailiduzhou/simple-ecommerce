@@ -220,6 +220,9 @@ func (a *AlipayPaymentAdapter) Close(ctx context.Context, req biz.PaymentCloseRe
 	if response == nil {
 		return nil, fmt.Errorf("alipay close returned empty response")
 	}
+	if !result.Matches(req) {
+		return result, biz.ErrProviderCloseMismatch
+	}
 	if response.StatusCode == http.StatusOK {
 		result.Success = true
 		return result, nil

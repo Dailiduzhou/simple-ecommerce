@@ -32,6 +32,10 @@ func (w *ClosePayWorker) Work(ctx context.Context, job *river.Job[biz.ClosePayAr
 	if payment == nil {
 		return fmt.Errorf("payment repository returned an empty payment")
 	}
+	// A close queued before a provider mismatch must wait for manual retry.
+	if args.ReconciliationVersion == 0 && biz.ReconciliationNeedsReview(payment.ReconciliationStatus) {
+		return nil
+	}
 	if !biz.ReconciliationJobCurrent(args.ReconciliationVersion, payment.ReconciliationVersion, payment.ReconciliationStatus) {
 		return nil
 	}
@@ -92,7 +96,7 @@ func (w *ClosePayWorker) Work(ctx context.Context, job *river.Job[biz.ClosePayAr
 	if query == nil {
 		return fmt.Errorf("payment provider returned an empty query result")
 	}
-	if query.TradeState.IsTerminal() {
+	if !query.TradeState.IsPending() {
 		return w.repo.ApplyPayQuery(ctx, applyArgs, query)
 	}
 	capabilities, err := w.gateway.Capabilities(method)
@@ -109,16 +113,17 @@ func (w *ClosePayWorker) Work(ctx context.Context, job *river.Job[biz.ClosePayAr
 			Reason: "close_failed", LastError: "provider does not support payment close",
 		})
 	}
-	closed, err := w.gateway.Close(ctx, biz.PaymentCloseRequest{
-		Method: method, OutTradeNo: payment.OutTradeNo, TransactionID: payment.ThirdPartyTxID,
-	})
+	closed, err := biz.CloseProviderTrade(ctx, w.gateway, w.repo, payment, method)
+	if errors.Is(err, biz.ErrPaymentReconciliationRequired) {
+		return nil // The mismatch has been persisted for manual review.
+	}
 	if errors.Is(err, biz.ErrProviderTradeStateConflict) {
 		// Payment may have won between the initial query and the close request.
 		query, queryErr := w.gateway.Query(ctx, queryRequest)
 		if queryErr != nil {
 			return queryErr
 		}
-		if query != nil && query.TradeState.IsTerminal() {
+		if query != nil && !query.TradeState.IsPending() {
 			return w.repo.ApplyPayQuery(ctx, applyArgs, query)
 		}
 	}

@@ -78,20 +78,19 @@ func (w *CheckPayWorker) Work(ctx context.Context, job *river.Job[biz.CheckPayAr
 	if result == nil {
 		return w.retryable(ctx, args, fmt.Errorf("payment provider returned an empty query result"))
 	}
-	if result.TradeState.IsTerminal() {
+	if !result.TradeState.IsPending() {
 		err := w.paymentRepo.ApplyPayQuery(ctx, args, result)
 		if err != nil {
 			observability.PaymentReconcileJob(ctx, args.Provider, "apply_error")
-		} else {
+		} else if result.TradeState.IsTerminal() {
 			observability.PaymentReconcileJob(ctx, args.Provider, "terminal")
+		} else {
+			observability.PaymentReconcileJob(ctx, args.Provider, "unknown_provider_state")
 		}
 		if err != nil {
 			return w.retryable(ctx, args, err)
 		}
 		return nil
-	}
-	if !result.TradeState.IsPending() {
-		return w.retryable(ctx, args, fmt.Errorf("provider returned unsupported state %s", result.TradeState))
 	}
 
 	state := pollOutput{PollCount: args.PollCount}

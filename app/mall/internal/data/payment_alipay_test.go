@@ -76,6 +76,19 @@ func TestAlipayCloseUsesGopayTradeClose(t *testing.T) {
 	require.Equal(t, "trade_1", requester.closeBody.GetString("trade_no"))
 }
 
+func TestAlipayCloseRejectsConflictingTradeIDs(t *testing.T) {
+	for _, response := range []*alipayv3.TradeCloseRsp{
+		{StatusCode: http.StatusOK, OutTradeNo: "other"},
+		{StatusCode: http.StatusOK, TradeNo: "other"},
+		{StatusCode: http.StatusBadRequest, OutTradeNo: "other", ErrResponse: alipayv3.ErrResponse{Code: "ACQ.TRADE_ALREADY_CLOSED"}},
+	} {
+		adapter := newAlipayPaymentAdapterForTest(nil, &fakeAlipayTradeRequester{closeRsp: response}, log.DefaultLogger)
+		result, err := adapter.Close(context.Background(), biz.PaymentCloseRequest{OutTradeNo: "order", TransactionID: "tx"})
+		require.ErrorIs(t, err, biz.ErrProviderCloseMismatch)
+		require.False(t, result.Success)
+	}
+}
+
 func TestAlipayCloseTreatsAlreadyClosedCodeAsSuccess(t *testing.T) {
 	requester := &fakeAlipayTradeRequester{closeRsp: &alipayv3.TradeCloseRsp{
 		StatusCode:  http.StatusBadRequest,

@@ -33,6 +33,7 @@ var (
 	ErrPaymentPrepayInProgress       = errors.Conflict("PAYMENT_PREPAY_IN_PROGRESS", "payment prepay is already in progress")
 	ErrPaymentReconciliationRequired = errors.Conflict("PAYMENT_RECONCILIATION_REQUIRED", "payment requires reconciliation")
 	ErrOrderExpired                  = errors.Conflict("ORDER_EXPIRED", "order payment window has expired")
+	ErrProviderCloseMismatch         = errors.Conflict("PAYMENT_CLOSE_MISMATCH", "provider close result does not match the requested trade")
 	ErrProviderTradeStateConflict    = errors.Conflict("PAYMENT_PROVIDER_TRADE_STATE_CONFLICT", "provider trade state conflicts with close")
 	// ErrProviderOrderNotExist means the provider has no record of the trade:
 	// the prepay never reached the provider or the order was purged. This alone
@@ -146,7 +147,7 @@ func (s TradeState) IsTerminal() bool {
 
 func (s TradeState) IsPending() bool {
 	switch s {
-	case TradeStateNotPay, TradeStateUserPaying, TradeStateUnspecified:
+	case TradeStateNotPay, TradeStateUserPaying:
 		return true
 	default:
 		return false
@@ -207,6 +208,12 @@ type PaymentCloseResult struct {
 	Success       bool
 	RawCode       string
 	RawSubCode    string
+}
+
+// Idempotent closes may omit identifiers. Returned IDs must match the request.
+func (r PaymentCloseResult) Matches(req PaymentCloseRequest) bool {
+	return (r.OutTradeNo == "" || r.OutTradeNo == req.OutTradeNo) &&
+		(req.TransactionID == "" || r.TransactionID == "" || r.TransactionID == req.TransactionID)
 }
 
 type PaymentRefundRequest struct {

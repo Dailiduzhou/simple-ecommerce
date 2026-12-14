@@ -600,3 +600,37 @@ func TestPrepayForOrder_RejectsOverlongDescription(t *testing.T) {
 func (r *paymentTestRepo) GetPaymentForJob(ctx context.Context, id int64) (*PaymentDO, error) {
 	return r.GetPayment(ctx, id)
 }
+
+func TestClosePaymentRequiresResolvedReviewEvenWhenClosed(t *testing.T) {
+	for _, status := range []string{ReconciliationStatusRequired, ReconciliationStatusProcessing, ReconciliationStatusResolved} {
+		t.Run(status, func(t *testing.T) {
+			payment := &PaymentDO{ID: 7, UserID: 42, Method: "alipay:app", OutTradeNo: "pay_7", Status: PaymentStatusClosed, ReconciliationStatus: status}
+			repo := &paymentTestRepo{payment: payment}
+			gateway := &paymentTestGateway{capabilities: PaymentCapabilities{SupportsClose: true}}
+			uc := NewPaymentUsecase(gateway, repo, nil, nil, nil, nil, nil, log.DefaultLogger)
+			result, err := uc.ClosePayment(context.Background(), Actor{ID: 42, Role: RoleUser}, payment.OutTradeNo)
+			if status == ReconciliationStatusResolved {
+				require.NoError(t, err)
+				require.True(t, result.Success)
+			} else {
+				require.ErrorIs(t, err, ErrPaymentReconciliationRequired)
+				require.Nil(t, result)
+			}
+			require.False(t, repo.closePending)
+			require.False(t, repo.applied)
+		})
+	}
+}
+
+func TestClosePaymentRecordsWrongTradeForReview(t *testing.T) {
+	payment := &PaymentDO{ID: 7, UserID: 42, Method: "alipay:app", OutTradeNo: "pay_7", Status: PaymentStatusPending}
+	repo := &paymentTestRepo{payment: payment}
+	gateway := &paymentTestGateway{capabilities: PaymentCapabilities{SupportsClose: true}, closeResult: &PaymentCloseResult{Success: true, OutTradeNo: "pay_other"}}
+	uc := NewPaymentUsecase(gateway, repo, nil, nil, &paymentTestJobs{}, nil, nil, log.DefaultLogger)
+	result, err := uc.ClosePayment(context.Background(), Actor{ID: 42, Role: RoleUser}, payment.OutTradeNo)
+	require.ErrorIs(t, err, ErrPaymentReconciliationRequired)
+	require.Nil(t, result)
+	require.False(t, repo.applied)
+	require.NotNil(t, repo.reconciliationFailure)
+	require.Equal(t, "provider_mismatch", repo.reconciliationFailure.Reason)
+}

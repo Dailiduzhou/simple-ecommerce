@@ -379,3 +379,86 @@ func TestRefundScanCannotReopenRejectedRefundIntegration(t *testing.T) {
 	require.NoError(t, f.pool.QueryRow(f.ctx, "SELECT status FROM order_refunds WHERE id=$1", pending.ID).Scan(&status))
 	require.Equal(t, biz.PaymentRefundStatusFailed, status)
 }
+
+// Simulate an unrecognized query state or a close response for another trade.
+type anomalousTradeGateway struct {
+	biz.PaymentGateway
+	state  biz.TradeState
+	closes int
+}
+
+func (*anomalousTradeGateway) Capabilities(biz.PaymentMethod) (biz.PaymentCapabilities, error) {
+	return biz.PaymentCapabilities{SupportsClose: true}, nil
+}
+func (g *anomalousTradeGateway) Query(_ context.Context, req biz.PaymentQueryRequest) (*biz.PaymentQueryResult, error) {
+	return &biz.PaymentQueryResult{Method: req.Method, OutTradeNo: req.OutTradeNo, TradeState: g.state, RawTradeState: "UNRECOGNIZED"}, nil
+}
+func (g *anomalousTradeGateway) Close(_ context.Context, req biz.PaymentCloseRequest) (*biz.PaymentCloseResult, error) {
+	g.closes++
+	return &biz.PaymentCloseResult{Method: req.Method, OutTradeNo: "another-trade", Success: true}, nil
+}
+
+func TestPaymentAnomaliesPreserveReservationIntegration(t *testing.T) {
+	for _, tc := range []struct {
+		path, initial, reason string
+		closes                int
+	}{
+		{"api_query", biz.PaymentStatusPending, "unknown_provider_state", 0},
+		{"check_job", biz.PaymentStatusPending, "unknown_provider_state", 0},
+		{"close_job_unknown", biz.PaymentStatusClosePending, "unknown_provider_state", 0},
+		{"close_job_mismatch", biz.PaymentStatusClosePending, "provider_mismatch", 1},
+		{"api_close", biz.PaymentStatusPending, "provider_mismatch", 1},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			f := newCorrectnessFixture(t)
+			ctx := f.ctx
+			orderID, id, trade := f.seedPayment(t, tc.initial)
+			_, err := f.pool.Exec(ctx, "UPDATE payments SET pay_channel='alipay:app' WHERE id=$1", id)
+			require.NoError(t, err)
+			_, err = f.pool.Exec(ctx, "INSERT INTO order_items(order_id,product_id,quantity,unit_price_minor,product_name_snapshot) VALUES($1,$2,1,12345,'item')", orderID, f.productID)
+			require.NoError(t, err)
+			_, err = f.pool.Exec(ctx, "UPDATE products SET stock=99 WHERE id=$1", f.productID)
+			require.NoError(t, err)
+			mq := NewPaymentMQRepo(f.riverClient, log.DefaultLogger)
+			repo := NewPaymentRepoWithJobs(f.data, f.tx, mq, log.DefaultLogger)
+			gateway := &anomalousTradeGateway{state: biz.TradeStateUnspecified}
+			if tc.closes > 0 {
+				gateway.state = biz.TradeStateNotPay
+			}
+			uc := biz.NewPaymentUsecase(gateway, repo, nil, nil, biz.NewPaymentJobUsecase(mq, log.DefaultLogger), f.tx, nil, log.DefaultLogger)
+			buyer := biz.Actor{ID: f.userID, Role: biz.RoleUser}
+			closeWorker := malljob.NewClosePayWorker(gateway, repo)
+			closeJob := &river.Job[biz.ClosePayArgs]{JobRow: &rivertype.JobRow{Attempt: 1}, Args: biz.ClosePayArgs{PaymentID: id, Provider: "alipay"}}
+			switch tc.path {
+			case "api_query":
+				result, err := uc.QueryPayment(ctx, buyer, trade)
+				require.ErrorIs(t, err, biz.ErrPaymentReconciliationRequired)
+				require.Nil(t, result)
+			case "api_close":
+				result, err := uc.ClosePayment(ctx, buyer, trade)
+				require.ErrorIs(t, err, biz.ErrPaymentReconciliationRequired)
+				require.Nil(t, result)
+			case "check_job":
+				check := malljob.NewCheckPayWorker(gateway, repo, log.DefaultLogger)
+				require.NoError(t, check.Work(ctx, &river.Job[biz.CheckPayArgs]{JobRow: &rivertype.JobRow{Attempt: 1}, Args: biz.CheckPayArgs{PaymentID: id, Provider: "alipay"}}))
+			default:
+				require.NoError(t, closeWorker.Work(ctx, closeJob))
+			}
+			// An already queued automatic close cannot override the new review.
+			gateway.state = biz.TradeStateNotPay
+			require.NoError(t, closeWorker.Work(ctx, closeJob))
+			require.Equal(t, tc.closes, gateway.closes)
+			payment, err := f.data.q.GetPayment(ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, biz.ReconciliationStatusRequired, payment.ReconciliationStatus)
+			require.Equal(t, tc.reason, payment.ReconciliationReason.String)
+			require.NotEqual(t, biz.PaymentStatusClosed, payment.Status)
+			order, err := f.data.q.GetOrder(ctx, orderID)
+			require.NoError(t, err)
+			require.Equal(t, biz.OrderStatusPendingPayment, order.Status)
+			var stock int
+			require.NoError(t, f.pool.QueryRow(ctx, "SELECT stock FROM products WHERE id=$1", f.productID).Scan(&stock))
+			require.Equal(t, 99, stock)
+		})
+	}
+}
